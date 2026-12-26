@@ -1,0 +1,6 @@
+github.com/anacrolix/torrent v1.66.2 h1:kBTHyb/XAU6V6Irdr3SD1Xul4j1p4cOsjYXTmqBotWg=
+github.com/anacrolix/torrent v1.66.2/go.mod h1:CdCo+nMXysDa+/RPW9jcT5ZFOljKp94T6DZcYHc5OPw=
+github.com/egoist/mygo v0.11.1 h1:rbPpwg532rFy+ZMYJq8OsY/2W1b9UdVi/zhCBJSyArU=
+github.com/egoist/mygo v0.11.1/go.mod h1:iAc9i/Bl2Xfjb76Xia5pMHmUC/rbtmjrYuN666m7ueQ=
+modernc.org/sqlite v1.64.0 h1:xCoLcRc2g33gLkmaRrcsJLitr4TRMQGGb3H4HYs3mbM=
+modernc.org/sqlite v1.64.0/go.mod h1:Jzjh1mt4s0HuQ0KvtB1LIuHiGRmU2D5pgj8dUhW7/SE=
