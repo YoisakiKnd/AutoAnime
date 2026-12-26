@@ -109,6 +109,8 @@ func (a *App) View(c *ui.Context) {
 					a.banner(c, a.notice, a.failed, true)
 				}
 				switch a.page {
+				case discover:
+					a.mikanPage(c, w < 640)
 				case create:
 					a.editor(c, w >= 1020)
 				case connection:
@@ -149,7 +151,8 @@ func (a *App) navigation(c *ui.Context, compact bool) {
 	} else {
 		bar.Width(204).Padding(26, 16).Gap(7).BorderWidth(0, 1, 0, 0)
 	}
-	locked := a.busy != "" && (a.page == create || a.page == connection)
+	locked := a.busy != "" && (a.page == create || a.page == connection || a.page == discover)
+	w, _ := c.Size()
 	status, color := a.status()
 	bar.Children(func() {
 		ui.Row(c).Gap(10).Children(func() {
@@ -180,10 +183,11 @@ func (a *App) navigation(c *ui.Context, compact bool) {
 			}{
 				{downloads, "下载任务", down, len(a.state.Tasks)},
 				{subscriptions, "我的订阅", feed, len(a.state.Subscriptions)},
+				{discover, "蜜柑搜索", searchIcon, -1},
 			} {
 				b := ui.ButtonBase(c).Height(42).PaddingX(12).Gap(10).Radius(10).Label(item.title).TextColor(muted).Cursor(ui.CursorPointer)
 				if compact {
-					b.Grow(1).Height(36)
+					b.Grow(1).Height(36).PaddingX(5).Gap(5)
 				} else {
 					b.Justify(ui.Start)
 				}
@@ -193,9 +197,11 @@ func (a *App) navigation(c *ui.Context, compact bool) {
 					b.Background(canvas)
 				}
 				b.Disabled(locked).OnClick(func() { a.navigate(item.page) }).Children(func() {
-					ui.Icon(c, item.icon).FontSize(18)
+					if w >= 380 {
+						ui.Icon(c, item.icon).FontSize(18)
+					}
 					ui.Text(c, item.title).FontSize(14).FontWeight(600)
-					if !compact && !a.lastUpdate.IsZero() {
+					if !compact && item.count >= 0 && !a.lastUpdate.IsZero() {
 						ui.Spacer(c)
 						ui.Text(c, strconv.Itoa(item.count)).FontSize(13).FontWeight(600)
 					}
@@ -223,7 +229,7 @@ func (a *App) navigation(c *ui.Context, compact bool) {
 }
 
 func (a *App) header(c *ui.Context, narrow bool) {
-	title := []string{"追番工作台", "我的订阅", "新建订阅", "连接设置"}[a.page]
+	title := []string{"追番工作台", "我的订阅", "新建订阅", "连接设置", "蜜柑搜索"}[a.page]
 	ui.Row(c).Gap(10).Children(func() {
 		if a.page == create || a.page == connection {
 			symbol(c, "返回", backIcon).Disabled(a.busy != "").OnClick(func() { a.navigate(a.previous) })
@@ -233,6 +239,9 @@ func (a *App) header(c *ui.Context, narrow bool) {
 			size = 22
 		}
 		ui.Text(c, title).FontSize(size).FontWeight(700).Grow(1).SingleLine()
+		if a.page == create {
+			button(c, "按番名搜索", searchIcon, false).Disabled(a.busy != "" || a.api == nil).OnClick(func() { a.navigate(discover) })
+		}
 		if a.page == downloads || a.page == subscriptions {
 			symbol(c, "刷新状态", refreshIcon).Disabled(a.polling || a.api == nil).OnClick(a.refresh)
 			button(c, "新建订阅", plus, true).Height(39).Disabled(a.busy != "" || a.api == nil).OnClick(func() { a.navigate(create) })

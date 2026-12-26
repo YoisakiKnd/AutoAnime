@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/anacrolix/torrent v1.66.2
 	github.com/egoist/mygo v0.11.1
+	golang.org/x/net v0.60.0
 	golang.org/x/time v0.14.0
 	modernc.org/sqlite v1.64.0
 )
@@ -87,7 +88,6 @@ require (
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/exp v0.0.0-20251113190631-e25ba8c21ef6 // indirect
 	golang.org/x/image v0.46.0 // indirect
-	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sync v0.24.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
 	golang.org/x/text v0.43.0 // indirect

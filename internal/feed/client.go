@@ -146,23 +146,34 @@ func requestError(err error) error {
 	return errors.New("请求失败，请检查网络、地址及 HTTPS 证书")
 }
 
-func (c *Client) get(ctx context.Context, raw string, limit int64) ([]byte, *url.URL, error) {
+// open applies the same destination and redirect policy to RSS, metadata and
+// the streamed Mikan catalog. The caller owns the body on success.
+func (c *Client) open(ctx context.Context, raw string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSpace(raw), nil)
 	if err != nil {
-		return nil, nil, errURL
+		return nil, errURL
 	}
 	if err := c.checkURL(req.URL); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	req.Header.Set("User-Agent", "AutoAnime/1.0")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, nil, requestError(err)
+		return nil, requestError(err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, fmt.Errorf("请求失败：HTTP %d", resp.StatusCode)
+	}
+	return resp, nil
+}
+
+func (c *Client) get(ctx context.Context, raw string, limit int64) ([]byte, *url.URL, error) {
+	resp, err := c.open(ctx, raw)
+	if err != nil {
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, nil, fmt.Errorf("请求失败：HTTP %d", resp.StatusCode)
-	}
 	// Limit the decompressed stream even when Content-Length is absent.
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {

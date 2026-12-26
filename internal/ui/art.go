@@ -7,6 +7,7 @@ func stroke(path string) *ui.SVG {
 }
 
 var (
+	searchIcon  = stroke("M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.2 15.2 21 21")
 	plus        = stroke("M5 12h14M12 5v14")
 	down        = stroke("M12 3v12m-5-5 5 5 5-5M3 14v4q0 3 3 3h12q3 0 3-3v-4")
 	feed        = stroke("M4 4a16 16 0 0 1 16 16M4 10a10 10 0 0 1 10 10M7 18.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z")

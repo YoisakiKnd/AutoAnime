@@ -93,6 +93,18 @@ func (c *Client) State(ctx context.Context) (model.State, error) {
 	return s, err
 }
 
+func (c *Client) SearchMikan(ctx context.Context, query string) (model.MikanSearch, error) {
+	var result model.MikanSearch
+	err := c.request(ctx, "GET", "mikan/search?q="+url.QueryEscape(query), nil, &result)
+	return result, err
+}
+
+func (c *Client) MikanGroups(ctx context.Context, id int64) ([]model.MikanOption, error) {
+	var groups []model.MikanOption
+	err := c.request(ctx, "GET", "mikan/groups/"+strconv.FormatInt(id, 10), nil, &groups)
+	return groups, err
+}
+
 func (c *Client) Preview(ctx context.Context, sub model.Subscription) ([]model.Item, error) {
 	var items []model.Item
 	err := c.request(ctx, "POST", "preview", sub, &items)

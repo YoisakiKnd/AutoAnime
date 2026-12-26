@@ -21,6 +21,7 @@ const (
 	subscriptions
 	create
 	connection
+	discover
 )
 
 type App struct {
@@ -40,6 +41,7 @@ type App struct {
 	index          int
 	filter         int
 	draft          model.Subscription
+	mikan          mikanView
 	backfill       bool
 	preview        []model.Item
 	previewed      bool
@@ -123,7 +125,7 @@ func (a *App) tick(c *ui.Context) {
 }
 
 func (a *App) navigate(to page) {
-	if (to == create || to == connection) && (a.page == downloads || a.page == subscriptions) {
+	if (to == create || to == connection) && (a.page == downloads || a.page == subscriptions || a.page == discover) {
 		a.previous = a.page
 	}
 	if to == connection {
@@ -189,6 +191,7 @@ func (a *App) connect() {
 		a.api, a.address, a.state = api, address, state
 		a.offline, a.lastUpdate = "", time.Now()
 		a.draft, a.preview, a.previewed, a.backfill = model.Subscription{}, nil, false, false
+		a.mikan = mikanView{}
 		a.filter = 0
 		a.navigate(downloads)
 		a.changed("已连接到 NAS")

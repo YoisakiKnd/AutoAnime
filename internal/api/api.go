@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"autoanime/internal/feed"
 	"autoanime/internal/model"
 	"autoanime/internal/web"
 )
@@ -29,10 +30,22 @@ type Service interface {
 	Task(context.Context, string, string) error
 }
 
-type server struct{ svc Service }
+type mikanCatalog interface {
+	SearchMikan(context.Context, string) (model.MikanSearch, error)
+	MikanGroups(context.Context, int64) ([]model.MikanOption, error)
+}
+
+type server struct {
+	svc   Service
+	mikan mikanCatalog
+}
 
 func New(svc Service, password string) http.Handler {
-	s := server{svc}
+	// Catalog lookups never need access to a user's private RSS hosts.
+	return server{svc: svc, mikan: feed.New(false)}.handler(password)
+}
+
+func (s server) handler(password string) http.Handler {
 	mux := http.NewServeMux()
 	web.Register(mux)
 	// Register paths separately from methods to keep 405s in the JSON format.
@@ -47,6 +60,8 @@ func New(svc Service, password string) http.Handler {
 		})
 	}
 	route("state", "GET", s.state)
+	route("mikan/search", "GET", s.searchMikan)
+	route("mikan/groups/{id}", "GET", s.mikanGroups)
 	route("preview", "POST", s.preview)
 	route("subscriptions", "POST", s.create)
 	route("subscriptions/{id}/{action}", "POST", s.subscription)
@@ -106,6 +121,33 @@ func (s server) state(w http.ResponseWriter, r *http.Request) {
 		v.Tasks = []model.Task{}
 	}
 	respond(w, 200, v)
+}
+
+func (s server) searchMikan(w http.ResponseWriter, r *http.Request) {
+	result, err := s.mikan.SearchMikan(r.Context(), r.URL.Query().Get("q"))
+	if errors.Is(err, feed.ErrMikanQuery) {
+		problem(w, 400, err.Error())
+		return
+	}
+	if err != nil {
+		problem(w, 502, err.Error())
+		return
+	}
+	respond(w, 200, result)
+}
+
+func (s server) mikanGroups(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		problem(w, 400, "无效的蜜柑番剧编号")
+		return
+	}
+	groups, err := s.mikan.MikanGroups(r.Context(), id)
+	if err != nil {
+		problem(w, 502, "获取字幕组失败，仍可选「全部字幕组」后按标题筛选。"+err.Error())
+		return
+	}
+	respond(w, 200, groups)
 }
 
 func (s server) preview(w http.ResponseWriter, r *http.Request) {

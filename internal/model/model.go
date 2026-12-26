@@ -12,6 +12,18 @@ type Subscription struct {
 	LastError string `json:"last_error"`
 }
 
+// MikanOption identifies a series or a subtitle group and its public RSS feed.
+type MikanOption struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+type MikanSearch struct {
+	KeywordURL string        `json:"keyword_url"`
+	Shows      []MikanOption `json:"shows"`
+}
+
 type Item struct {
 	GUID  string `json:"guid"`
 	Title string `json:"title"`
