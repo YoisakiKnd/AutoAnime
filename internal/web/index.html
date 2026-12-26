@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>AutoAnime · 追番工作台</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body { height: 100%; margin: 0 }
+    body { background: #f6f8fc; color: #1e293b; font: 15px/1.6 system-ui, sans-serif }
+    main { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px }
+    strong { font-size: 24px; letter-spacing: -.5px }
+    span { color: #5262da }
+    p { max-width: 28em; margin: 10px auto 0; color: #536078 }
+    main::before { content: ""; margin: 0 auto 18px; width: 26px; height: 26px; border: 3px solid #dbe1fe;
+                   border-top-color: #5262da; border-radius: 100%; animation: spin .9s linear infinite }
+    main.error::before { display: none }
+    @keyframes spin { to { transform: rotate(360deg) } }
+    @media (prefers-reduced-motion: reduce) { main::before { animation: none } }
+  </style>
+</head>
+<body>
+  <main role="status" {{if not .}}class="error"{{end}}>
+    <strong>Auto<span>Anime</span></strong>
+    {{if .}}
+    <p>正在载入追番工作台…</p>
+    <noscript>请启用 JavaScript 并使用支持 WebAssembly 的浏览器。</noscript>
+    {{else}}
+    <p>当前服务未打包网页客户端。请使用完整发行版，或先构建 WASM 再重新编译服务。</p>
+    {{end}}
+  </main>
+  {{if .}}
+  <script src="wasm_exec.js"></script>
+  <script src="boot.js"></script>
+  {{end}}
+</body>
+</html>

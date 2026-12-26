@@ -1,0 +1,10 @@
+/dist/
+/internal/web/dist/*
+!/internal/web/dist/.keep
+/data/
+/downloads/
+/autoanime
+/server
+/client
+.env
+.DS_Store
