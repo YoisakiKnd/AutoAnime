@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -119,7 +120,11 @@ func episode(guid, hash string) model.Item {
 
 func TestPreviewBaselineBackfillDedupAndRestore(t *testing.T) {
 	ctx := t.Context()
-	dir := filepath.Join(t.TempDir(), "数据 ?x=1#%")
+	name := "数据 ?x=1#%"
+	if runtime.GOOS == "windows" {
+		name = "数据 x=1#%" // '?' is not a legal filename character on Windows.
+	}
+	dir := filepath.Join(t.TempDir(), name)
 	old := episode("old", "h1")
 	latest := episode("new", "h2")
 	items := []model.Item{old, episode("trailer", "unused"), {GUID: "skip", Title: "Other", URL: "unused"}}
@@ -371,7 +376,8 @@ func TestDatabaseSafety(t *testing.T) {
 	path := filepath.Join(dir, "autoanime.db")
 	info, err := os.Stat(path)
 	check(t, err)
-	if info.Mode().Perm() != 0600 {
+	// Windows inherits the directory ACL; Go models only its read-only bit.
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal(info.Mode())
 	}
 	if other, err := openDB(ctx, dir); err == nil {

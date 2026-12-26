@@ -1,7 +1,7 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package engine
 
 import "os"
 
-func linked(os.FileInfo) bool { return false }
+func linked(*os.File, os.FileInfo) bool { return false }

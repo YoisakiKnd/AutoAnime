@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"syscall"
 	"testing"
 	"time"
 
@@ -203,12 +205,17 @@ func TestRejectLinks(t *testing.T) {
 	}
 	check(t, e.Add(data, false))
 	// Late path replacement cannot redirect writes through the new symlink.
-	check(t, os.Remove(alias))
+	err := os.Remove(alias)
+	if runtime.GOOS == "windows" && (errors.Is(err, syscall.Errno(32)) || errors.Is(err, os.ErrPermission)) {
+		// Windows can deny deletion while the download handle is open.
+		return
+	}
+	check(t, err)
 	check(t, os.Symlink(target, alias))
 	e.mu.Lock()
 	p := e.jobs[hash].handle.Piece(0).Storage()
 	e.mu.Unlock()
-	_, err := p.WriteAt([]byte("inside"), 0)
+	_, err = p.WriteAt([]byte("inside"), 0)
 	check(t, err)
 	got, err := os.ReadFile(target)
 	check(t, err)

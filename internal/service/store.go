@@ -85,8 +85,14 @@ func openDB(ctx context.Context, dir string) (*sql.DB, error) {
 	if err = file.Close(); err != nil {
 		return nil, err
 	}
+	// SQLite needs file:///C:/... on Windows; file://C:/... treats the
+	// drive letter as the authority instead of part of the local path.
+	dbPath := filepath.ToSlash(path)
+	if !strings.HasPrefix(dbPath, "/") {
+		dbPath = "/" + dbPath
+	}
 	dsn := url.URL{
-		Scheme: "file", Path: filepath.ToSlash(path),
+		Scheme: "file", Path: dbPath,
 		RawQuery: "mode=rw&_foreign_keys=1&_pragma=trusted_schema(OFF)&_pragma=locking_mode(EXCLUSIVE)&_txlock=exclusive",
 	}
 	db, err := sql.Open("sqlite", dsn.String())

@@ -60,7 +60,7 @@ func openFile(dir *os.Root, path []string, length int64) (*os.File, os.FileInfo,
 		return nil, nil, err
 	}
 	stat, err := f.Stat()
-	if err != nil || !stat.Mode().IsRegular() || stat.Size() > length || linked(stat) || (before != nil && !os.SameFile(before, stat)) {
+	if err != nil || !stat.Mode().IsRegular() || stat.Size() > length || linked(f, stat) || (before != nil && !os.SameFile(before, stat)) {
 		f.Close()
 		return nil, nil, errPath
 	}

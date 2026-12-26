@@ -7,4 +7,4 @@ import (
 	"syscall"
 )
 
-func linked(stat os.FileInfo) bool { return stat.Sys().(*syscall.Stat_t).Nlink != 1 }
+func linked(_ *os.File, stat os.FileInfo) bool { return stat.Sys().(*syscall.Stat_t).Nlink != 1 }

@@ -1,6 +1,24 @@
 # AutoAnime
 
-在飞牛 fnOS 上跑一个 Linux 可执行文件，就能从浏览器管理 RSS 追番。文件内含 MyGo 网页客户端（WebAssembly）、HTTP API、SQLite 和 BT 引擎。**NAS 不需要安装 Go、Node.js、数据库、qBittorrent 或 Docker**。也可用独立的 MyGo macOS 客户端连接同一台 NAS。
+AutoAnime 是单文件 RSS 追番服务，内置 BT 引擎、SQLite、HTTP API 和 MyGo 网页界面（WebAssembly）。**只用浏览器管理时，下载一个服务端就够了**，不需要 Go、Node.js、qBittorrent 或 Docker。
+
+## 下载与选包
+
+前往 [GitHub Releases](https://github.com/YoisakiKnd/AutoAnime/releases) 下载。**飞牛 NAS 推荐 `AutoAnime-fnOS.zip`**，含两种 Linux 服务端、校验清单和部署配置，解压后按下节操作。其他平台按运行程序的设备选文件：
+
+| 系统与架构 | 服务端（下载 + 浏览器管理） | 桌面客户端（连接已运行的服务） |
+| --- | --- | --- |
+| Windows x64 | `autoanime-windows-amd64.exe` | `autoanime-client-windows-amd64.exe` |
+| Windows ARM64 | `autoanime-windows-arm64.exe` | `autoanime-client-windows-arm64.exe` |
+| macOS Apple 芯片 | `autoanime-darwin-arm64` | `autoanime-client-darwin-arm64` |
+| macOS Intel | `autoanime-darwin-amd64` | `autoanime-client-darwin-amd64` |
+| Linux x86_64 | `autoanime-linux-amd64` | `autoanime-client-linux-amd64` |
+| Linux aarch64 | `autoanime-linux-arm64` | `autoanime-client-linux-arm64` |
+
+- **本机使用**：将服务端放入独立、仅自己可写的目录。在该目录打开终端，Windows PowerShell 运行 `./autoanime-windows-amd64.exe serve`；macOS / Linux 先 `chmod +x 文件名`，再运行 `./文件名 serve`。替换为实际文件名，在浏览器打开 `http://127.0.0.1:7890/`。默认在当前目录创建 `data/` 和 `downloads/`；Windows 使用目录继承的 ACL。
+- **远程管理**：在 NAS 上启动服务，在电脑上运行 `autoanime-client-…`，打开「连接设置」填写地址和密码，或设置 `AUTOANIME_SERVER`、`AUTOANIME_PASSWORD`。文件下载到服务端，不在客户端。若通过下文 SSH 隧道连接，地址填 `http://127.0.0.1:17890`。
+- **桌面要求**：MyGo 原生界面支持 Windows 10/11、macOS 12+、带 GTK 3 的 Linux 桌面。Linux 无图形环境只运行服务端即可。macOS 提供命令行可执行文件而非已公证的 `.app`，Windows 也未做发布者签名。
+- **校验**：从同一 Release 下载 `SHA256SUMS`，用 `sha256sum 文件名`、macOS 的 `shasum -a 256 文件名` 或 PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256` 对照相应行。
 
 ## 飞牛：直接运行单文件
 
@@ -120,17 +138,27 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 
 ## 从源码构建
 
-开发机使用 Go **1.27.3**、GNU Make、POSIX shell 和 `sha256sum` 或 `shasum`。第一次构建需能获取 `go.mod` / `go.sum` 中的依赖。在仓库根目录执行：
+在 Linux、macOS 或 WSL 下使用 Go **1.27.3**、GNU Make、POSIX shell 和 `sha256sum` 或 `shasum`。打包飞牛版还需要 `zip`。首次构建需能获取 `go.mod` / `go.sum` 中的依赖。
 
 ```sh
 make test
-make release
-# 在具备 sha256sum 的构建机上验证两个 Linux 文件：
-(cd dist && sha256sum -c SHA256SUMS)
+make -j2 release
+(cd dist && sha256sum -c SHA256SUMS)  # macOS 可用 shasum -a 256 -c SHA256SUMS
 ```
 
-- `make release` 先用 `GOOS=js GOARCH=wasm CGO_ENABLED=0` 编译 `./cmd/client`，用 Go 标准库确定性压缩，连同当前工具链的 `lib/wasm/wasm_exec.js` 写入 `internal/web/dist/`。再编译 `./cmd/server`，将页面与资源嵌入两个 Linux 静态可执行文件，生成 `dist/SHA256SUMS`。只需一个架构时可用 `make linux-amd64` 或 `make linux-arm64`，不生成双架构校验清单。
-- `make web` 只生成 `app.wasm.gz` 和 `wasm_exec.js`。干净源码直接 `CGO_ENABLED=0 go build ./cmd/server` **不会**生成网页客户端；改动 UI 后请重新打包。`make clean` 清除以上构建产物，不清理运行数据。
-- `make macos` 可选生成 `dist/autoanime-client-darwin-arm64`（Apple 芯片）和 `dist/autoanime-client-darwin-amd64`（Intel）。这是客户端可执行文件，不是公证过的 `.app`，不运行下载引擎。在「连接设置」填写服务地址和密码，或使用 `AUTOANIME_SERVER`、`AUTOANIME_PASSWORD`。走上面的 SSH 隧道时地址填 `http://127.0.0.1:17890`。
+- `make release` 生成全部 12 个程序、`dist/AutoAnime-fnOS.zip` 和 `dist/SHA256SUMS`。飞牛包自带的校验清单仅包含两个 Linux 服务端。`make fnos` 仅构建飞牛包及其两个程序。
+- `make servers` / `make clients` 分别构建所有服务端或所有桌面客户端。单独构建用 `make server-系统-架构` 或 `make client-系统-架构`，如 `make server-linux-arm64`、`make client-windows-amd64`。保留 `make linux-amd64`、`make linux-arm64` 和 `make macos`（两个 Mac 客户端）。
+- 服务端目标先用 `make web` 构建并压缩 MyGo WASM，连同 Go 工具链的 `wasm_exec.js` 嵌入程序。干净源码直接 `go build ./cmd/server` 不会生成网页界面。`make clean` 仅清理生成物，不删除运行数据。
 
-构建关闭 CGO，使用只读模块、`-trimpath` 并移除 VCS 信息和链接器构建 ID；客户端禁用 MyGo 检查器。比较两次构建时请固定源码、工具链和编译环境，在干净目录构建。`SHA256SUMS` 用于校验传输，不是发布者签名。
+## GitHub Actions 发布
+
+在 [Actions → Release](https://github.com/YoisakiKnd/AutoAnime/actions/workflows/release.yml) 选择 **Run workflow** 可试构建，下载 `AutoAnime` 构建产物（保留 7 天），不会创建版本。工作流从 `go.mod` 读取 Go 版本，在 Linux、Windows 和 macOS 上运行测试和 `go vet`，并在 Linux 上以 `CGO_ENABLED=0` 交叉编译、校验所有文件。
+
+正式发布时从已推送的目标提交创建并推送一个新标签（版本号仅为示例）：
+
+```sh
+git tag -a v0.1.0 -m "AutoAnime v0.1.0"
+git push origin v0.1.0
+```
+
+推送 `v主版本.次版本.修订号` 标签后，只有测试和打包都通过才会创建 GitHub Release。带后缀的标签如 `v0.1.0-rc.1` 标记为预发布。仅发布任务有仓库写权限，不需要额外配置个人令牌。已有 Release 不会被覆盖。

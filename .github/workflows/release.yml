@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+
+permissions:
+  contents: read
+
+env:
+  CGO_ENABLED: '0'
+  GOWORK: 'off'
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -mod=readonly -count=1 ./...
+      - run: go vet -mod=readonly ./...
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build six servers and six desktop clients
+        run: make -j2 release
+      - name: Verify downloads and the standalone fnOS bundle
+        run: |
+          cd dist
+          sha256sum --check --strict SHA256SUMS
+          ./autoanime-linux-amd64 serve --help
+          unzip -q AutoAnime-fnOS.zip -d "$RUNNER_TEMP/fnos"
+          cd "$RUNNER_TEMP/fnos/dist"
+          sha256sum --check --strict SHA256SUMS
+          ./autoanime-linux-amd64 serve --help
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AutoAnime
+          path: |
+            dist/autoanime-*
+            dist/AutoAnime-fnOS.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [test, build]
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: AutoAnime
+          path: dist
+      - name: Publish the tested binaries for the pushed tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+(-[a-zA-Z0-9]+([.-][a-zA-Z0-9]+)*)?$ ]] || exit 1
+          flags=()
+          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
+          cd dist
+          sha256sum --check --strict SHA256SUMS
+          gh release create "$TAG" --verify-tag --title "AutoAnime $TAG" "${flags[@]}" \
+            --notes '飞牛 NAS 选 AutoAnime-fnOS.zip。autoanime-系统-架构 为内置 BT 和 Web 管理端的服务程序，autoanime-client-系统-架构 为连接服务的桌面客户端。Apple 芯片选 darwin-arm64，Intel/AMD 选 amd64。详见 README。' \
+            --generate-notes autoanime-* AutoAnime-fnOS.zip SHA256SUMS
