@@ -43,6 +43,7 @@ type job struct {
 	metadataBytes int
 	handle        *torrent.Torrent
 	disk          *disk
+	resumePeers   []torrent.PeerInfo
 	sampled       time.Time
 	bytesRead     int64
 }
@@ -153,6 +154,11 @@ func (e *Engine) start(j *job) error {
 	j.progress.Status = "downloading"
 	e.active[j] = true
 	handle.DownloadAll()
+	if len(j.resumePeers) != 0 {
+		// AddPeers applies the client's IP blocklist just like tracker discovery.
+		handle.AddPeers(j.resumePeers)
+		j.resumePeers = nil
+	}
 	return nil
 }
 
@@ -197,6 +203,18 @@ func (e *Engine) Pause(hash string) error {
 	}
 	switch j.progress.Status {
 	case "downloading":
+		// Drop forgets peer addresses, and the next tracker response can be
+		// minutes away. Keep only a few dialable peers in memory for resume.
+		// KnownSwarm lists active connections last. Incoming ports may be ephemeral.
+		for _, peer := range slices.Backward(j.handle.KnownSwarm()) {
+			if peer.Source == torrent.PeerSourceIncoming || peer.Addr == nil {
+				continue
+			}
+			j.resumePeers = append(j.resumePeers, peer)
+			if len(j.resumePeers) == 16 {
+				break
+			}
+		}
 		e.drop(j, "paused")
 		e.fill()
 	case "queued":

@@ -115,6 +115,9 @@ func TestLoopbackTransfer(t *testing.T) {
 	if p := e.Progress(hash); p.Speed <= 0 || p.Downloaded <= 0 {
 		t.Fatalf("missing transfer speed: %+v", p)
 	}
+	// The original tracker may not answer again until its next interval.
+	// Resume must be able to reconnect to the known seeder on its own.
+	tracker.Close()
 	check(t, e.Pause(hash))
 	if p := e.Progress(hash); p.Status != "paused" || p.Downloaded == 0 || p.Speed != 0 {
 		t.Fatalf("bad pause snapshot: %+v", p)
