@@ -1,0 +1,5 @@
+**
+!dist/
+dist/**
+!dist/autoanime-linux-amd64
+!dist/autoanime-linux-arm64

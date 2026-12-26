@@ -1,0 +1,21 @@
+[Unit]
+Description=AutoAnime RSS and BitTorrent service
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# Replace these with an existing unprivileged user and a private local volume.
+User=autoanime
+WorkingDirectory=/srv/autoanime
+EnvironmentFile=/etc/autoanime.env
+ExecStart=/opt/autoanime/autoanime serve --bind 127.0.0.1:7890 --data ./data --downloads ./downloads --interval 15m --max-active 3
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target
