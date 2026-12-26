@@ -1,0 +1,29 @@
+name: autoanime
+services:
+  autoanime:
+    build:
+      context: ..
+    restart: unless-stopped
+    stop_grace_period: 1m
+    user: "${AUTOANIME_UID:?set non-root UID}:${AUTOANIME_GID:?set GID}"
+    environment:
+      AUTOANIME_PASSWORD: "${AUTOANIME_PASSWORD:?set a strong admin password}"
+    ports:
+      - "${AUTOANIME_IP:-127.0.0.1}:${AUTOANIME_PORT:-7890}:7890/tcp"
+    volumes:
+      - type: bind
+        source: "${AUTOANIME_DATA:?set absolute data directory}"
+        target: /data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${AUTOANIME_DOWNLOADS:?set absolute download directory}"
+        target: /downloads
+        bind:
+          create_host_path: false
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=1777
