@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:bt="urn:fixture">
+  <channel>
+    <title>ACG.RIP</title>
+    <atom:link href="https://acg.example/.xml" rel="self" type="application/rss+xml"/>
+    <item>
+      <title>[Group] 海边小镇 &amp; 灯塔 - 02</title>
+      <link>https://acg.example/t/12</link>
+      <guid isPermaLink="false">  acg-12  </guid>
+      <enclosure url="/t/12.torrent" length="1024" type="application/x-bittorrent"/>
+    </item>
+    <item>
+      <title>重复 GUID</title><guid>acg-12</guid><link>/t/extra.torrent</link>
+    </item>
+    <item>
+      <title>重复 URL</title><guid>other</guid><enclosure url="/t/12.torrent#tag"/>
+    </item>
+    <item>
+      <title>第 13 集</title>
+      <bt:enclosure bt:url="//cdn.example/dl?id=13" bt:type="Application/X-Bittorrent; charset=binary"/>
+      <link>/t/fallback.torrent</link>
+    </item>
+    <item>
+      <title>第 14 集</title><link>/t/14.TORRENT?download=1</link>
+    </item>
+    <item><title>详情页</title><link>/t/15</link></item>
+  </channel>
+</rss>

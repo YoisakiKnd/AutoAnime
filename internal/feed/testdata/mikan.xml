@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:torrent="http://xmlns.ezrss.it/0.1/">
+  <channel>
+    <title>蜜柑计划 - 我的订阅</title>
+    <link>https://mikan.example/</link>
+    <item>
+      <title><![CDATA[ [字幕组] 星空散步 - 01 [1080p][CHS] ]]></title>
+      <link>/Home/Episode/abc</link>
+      <description><![CDATA[<img src="/cover.jpg">]]></description>
+      <torrent xmlns="http://xmlns.ezrss.it/0.1/">
+        <torrent:contentLength>123456</torrent:contentLength>
+        <torrent:pubDate>2026-01-01T01:00:00+08:00</torrent:pubDate>
+      </torrent>
+      <enclosure url="/cover.jpg" type="image/jpeg"/>
+      <enclosure url="/alternate.torrent" type="application/octet-stream"/>
+      <enclosure type="application/x-bittorrent" length="123456" url="../Download/abc.torrent?token=test&amp;id=1"/>
+    </item>
+    <item>
+      <title>广告 &amp; 特典</title>
+      <link>/Home/Episode/def</link>
+      <enclosure type="application/x-bittorrent" url="/Download/def.torrent"/>
+    </item>
+  </channel>
+</rss>
