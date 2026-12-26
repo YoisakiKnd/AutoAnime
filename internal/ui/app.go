@@ -1,0 +1,241 @@
+// Package ui draws the same native MyGo views on desktop and WebAssembly.
+package ui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"runtime"
+	"strings"
+	"time"
+
+	"autoanime/internal/client"
+	"autoanime/internal/model"
+	"github.com/egoist/mygo/ui"
+)
+
+type page int
+
+const (
+	downloads page = iota
+	subscriptions
+	create
+	connection
+)
+
+type App struct {
+	ctx                            context.Context
+	cancel                         context.CancelFunc
+	update                         func(func())
+	web                            bool
+	api                            *client.Client
+	address, serverInput, password string
+	state                          model.State
+	lastUpdate, nextPoll           time.Time
+	polling                        bool
+	revision                       int
+	offline                        string
+
+	page, previous page
+	index          int
+	filter         int
+	draft          model.Subscription
+	backfill       bool
+	preview        []model.Item
+	previewed      bool
+	showPreview    bool
+	previewPage    int
+	confirm        bool
+	removing       model.Subscription
+	busy, notice   string
+	failed         bool
+	until          time.Time
+}
+
+func New() *App {
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &App{ctx: ctx, cancel: cancel, web: runtime.GOOS == "js"}
+	if a.web {
+		a.api = client.SameOrigin()
+	} else {
+		a.address = strings.TrimSpace(os.Getenv("AUTOANIME_SERVER"))
+		if a.address == "" {
+			a.address = "http://127.0.0.1:7890"
+		}
+		var err error
+		a.api, err = client.New(a.address, os.Getenv("AUTOANIME_PASSWORD"))
+		if err != nil {
+			a.address = ""
+			a.offline = err.Error()
+			a.navigate(connection)
+		}
+	}
+	return a
+}
+
+func (a *App) Start(update func(func())) {
+	a.update = update
+	a.refresh()
+}
+
+func (a *App) Close() { a.cancel() }
+
+// Only the UI thread reads and mutates App. At most one poll is scheduled
+// between updates. Discard an old response after switching NAS or a write.
+func (a *App) refresh() {
+	if a.api == nil || a.polling || a.ctx.Err() != nil {
+		return
+	}
+	a.polling = true
+	api, revision := a.api, a.revision
+	go func() {
+		state, err := api.State(a.ctx)
+		a.update(func() {
+			if revision != a.revision || a.ctx.Err() != nil {
+				return
+			}
+			a.polling = false
+			a.nextPoll = time.Now().Add(2 * time.Second)
+			if err != nil {
+				a.offline = err.Error()
+				return
+			}
+			a.state, a.lastUpdate, a.offline = state, time.Now(), ""
+		})
+	}()
+}
+
+func (a *App) tick(c *ui.Context) {
+	if a.update != nil && a.api != nil && !a.polling && a.ctx.Err() == nil {
+		if d := time.Until(a.nextPoll); d > 0 {
+			c.After(d)
+		} else {
+			a.refresh()
+		}
+	}
+	if a.notice != "" && !a.failed {
+		if d := time.Until(a.until); d > 0 {
+			c.After(d)
+		} else {
+			a.notice = ""
+		}
+	}
+}
+
+func (a *App) navigate(to page) {
+	if (to == create || to == connection) && (a.page == downloads || a.page == subscriptions) {
+		a.previous = a.page
+	}
+	if to == connection {
+		a.serverInput = a.address
+		a.password = ""
+	}
+	if a.page == connection {
+		a.password = ""
+	}
+	// A new visit must not inadvertently repeat an opted-in backfill.
+	if to == create {
+		a.backfill = false
+	}
+	a.page = to
+	a.index = 0
+	a.notice = ""
+}
+
+func (a *App) fail(err error) { a.notice, a.failed = err.Error(), true }
+
+// run serializes user actions without blocking the view or state polling.
+// work runs off-thread using snapshots only; done runs via Window.Update.
+func (a *App) run(label string, work func(context.Context) error, done func()) {
+	if a.busy != "" {
+		return
+	}
+	a.busy, a.notice = label, ""
+	go func() {
+		err := work(a.ctx)
+		a.update(func() {
+			if a.ctx.Err() != nil {
+				return
+			}
+			a.busy = ""
+			if err != nil {
+				a.fail(err)
+				return
+			}
+			done()
+		})
+	}()
+}
+
+func (a *App) changed(message string) {
+	a.notice, a.failed, a.until = message, false, time.Now().Add(4*time.Second)
+	a.revision++
+	a.polling = false
+	a.refresh()
+}
+
+func (a *App) connect() {
+	address := strings.TrimSpace(a.serverInput)
+	api, err := client.New(address, a.password)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	var state model.State
+	a.run("正在连接", func(ctx context.Context) error {
+		state, err = api.State(ctx)
+		return err
+	}, func() {
+		a.api, a.address, a.state = api, address, state
+		a.offline, a.lastUpdate = "", time.Now()
+		a.draft, a.preview, a.previewed, a.backfill = model.Subscription{}, nil, false, false
+		a.filter = 0
+		a.navigate(downloads)
+		a.changed("已连接到 NAS")
+	})
+}
+
+func (a *App) submit(preview bool) {
+	api, sub, backfill := a.api, a.draft, a.backfill
+	sub.Name, sub.URL = strings.TrimSpace(sub.Name), strings.TrimSpace(sub.URL)
+	if sub.URL == "" || (!preview && sub.Name == "") {
+		a.fail(errors.New("请填写订阅名称和 RSS 地址"))
+		return
+	}
+	if preview {
+		a.preview, a.previewed = nil, false
+		var items []model.Item
+		a.run("正在预览", func(ctx context.Context) error {
+			var err error
+			items, err = api.Preview(ctx, sub)
+			return err
+		}, func() {
+			a.preview, a.previewed, a.previewPage = items, true, 0
+			a.showPreview = true
+		})
+		return
+	}
+	a.run("正在创建", func(ctx context.Context) error { return api.Create(ctx, sub, backfill) }, func() {
+		a.draft, a.preview, a.previewed, a.backfill = model.Subscription{}, nil, false, false
+		a.navigate(subscriptions)
+		if backfill {
+			a.changed("订阅已创建，将补下现有匹配项")
+		} else {
+			a.changed("订阅已创建，仅下载之后的新内容")
+		}
+	})
+}
+
+func (a *App) subscription(id int64, action string) {
+	api := a.api
+	a.run("正在更新订阅", func(ctx context.Context) error { return api.Subscription(ctx, id, action) }, func() {
+		a.changed(map[string]string{"sync": "已同步订阅", "disable": "已停用，已有下载不受影响", "enable": "订阅已启用", "delete": "订阅已删除，已有下载已保留"}[action])
+	})
+}
+
+func (a *App) task(hash, action string) {
+	api := a.api
+	a.run("正在更新任务", func(ctx context.Context) error { return api.Task(ctx, hash, action) }, func() {
+		a.changed(map[string]string{"pause": "任务已暂停", "resume": "任务已继续", "retry": "已提交重试"}[action])
+	})
+}
