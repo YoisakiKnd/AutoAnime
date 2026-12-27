@@ -11,10 +11,10 @@ import (
 )
 
 type options struct {
-	bind, data, downloads, password string
-	interval                        time.Duration
-	maxActive                       int
-	allowPrivate                    bool
+	bind, data, downloads, library, password string
+	interval                                 time.Duration
+	maxActive                                int
+	allowPrivate                             bool
 }
 
 var passwordRequired = errors.New("监听非回环地址前，请先设置环境变量 AUTOANIME_PASSWORD")
@@ -26,6 +26,7 @@ func parse(args []string, password string, output io.Writer) (options, error) {
 	flags.StringVar(&cfg.bind, "bind", "127.0.0.1:7890", "HTTP 监听地址（主机:端口）")
 	flags.StringVar(&cfg.data, "data", "./data", "数据库目录")
 	flags.StringVar(&cfg.downloads, "downloads", "./downloads", "下载目录")
+	flags.StringVar(&cfg.library, "library", "", "单番整理目录，默认在下载目录下的 媒体库（按订阅开启）")
 	flags.DurationVar(&cfg.interval, "interval", 15*time.Minute, "订阅检查间隔，如 15m 或 1h")
 	flags.IntVar(&cfg.maxActive, "max-active", 3, "同时下载的任务上限")
 	flags.BoolVar(&cfg.allowPrivate, "allow-private-feeds", false, "允许订阅和种子链接访问内网（仅用于可信自建源）")

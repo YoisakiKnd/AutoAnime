@@ -138,7 +138,7 @@ func TestPreviewBaselineBackfillDedupAndRestore(t *testing.T) {
 	input.LastError = "forged"
 	preview, err := s.Preview(ctx, input)
 	check(t, err)
-	if len(preview) != 1 || preview[0] != old || len(state(t, s).Subscriptions) != 0 {
+	if len(preview) != 1 || preview[0].GUID != old.GUID || preview[0].URL != old.URL || preview[0].Title != old.Title || preview[0].Key == "" || len(state(t, s).Subscriptions) != 0 {
 		t.Fatal(preview)
 	}
 	a, err := s.Create(ctx, input, false)

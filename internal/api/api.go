@@ -25,12 +25,14 @@ import (
 type Service interface {
 	State(context.Context) (model.State, error)
 	Preview(context.Context, model.Subscription) ([]model.Item, error)
-	Create(context.Context, model.Subscription, bool) (model.Subscription, error)
+	Save(context.Context, int64, model.SaveRequest) (model.Subscription, error)
 	Subscription(context.Context, int64, string) error
 	Task(context.Context, string, string) error
 }
 
 type mikanCatalog interface {
+	Calendar(context.Context) ([]model.MikanOption, error)
+	Cover(context.Context, string) ([]byte, error)
 	SearchMikan(context.Context, string) (model.MikanSearch, error)
 	MikanGroups(context.Context, int64) ([]model.MikanOption, error)
 }
@@ -61,6 +63,8 @@ func (s server) handler(password string) http.Handler {
 	}
 	route("state", "GET", s.state)
 	route("mikan/search", "GET", s.searchMikan)
+	route("mikan/calendar", "GET", s.calendar)
+	route("mikan/cover", "GET", s.cover)
 	route("mikan/groups/{id}", "GET", s.mikanGroups)
 	route("preview", "POST", s.preview)
 	route("subscriptions", "POST", s.create)
@@ -123,6 +127,31 @@ func (s server) state(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, v)
 }
 
+func (s server) calendar(w http.ResponseWriter, r *http.Request) {
+	shows, err := s.mikan.Calendar(r.Context())
+	if err != nil {
+		problem(w, 502, err.Error())
+		return
+	}
+	respond(w, 200, shows)
+}
+
+func (s server) cover(w http.ResponseWriter, r *http.Request) {
+	key := r.URL.Query().Get("key")
+	if !feed.ValidCover(key) {
+		problem(w, 400, "无效的蜜柑封面编号")
+		return
+	}
+	data, err := s.mikan.Cover(r.Context(), key)
+	if err != nil {
+		problem(w, 502, "获取封面失败")
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, max-age=86400")
+	w.Write(data)
+}
+
 func (s server) searchMikan(w http.ResponseWriter, r *http.Request) {
 	result, err := s.mikan.SearchMikan(r.Context(), r.URL.Query().Get("q"))
 	if errors.Is(err, feed.ErrMikanQuery) {
@@ -166,22 +195,25 @@ func (s server) preview(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, items)
 }
 
-type creation struct {
-	Subscription model.Subscription `json:"subscription"`
-	Backfill     bool               `json:"backfill"`
+func (s server) create(w http.ResponseWriter, r *http.Request) {
+	s.save(w, r, 0)
 }
 
-func (s server) create(w http.ResponseWriter, r *http.Request) {
-	input := readJSON[creation](w, r)
+func (s server) save(w http.ResponseWriter, r *http.Request, id int64) {
+	input := readJSON[model.SaveRequest](w, r)
 	if input == nil {
 		return
 	}
-	sub, err := s.svc.Create(r.Context(), input.Subscription, input.Backfill)
+	sub, err := s.svc.Save(r.Context(), id, *input)
 	if err != nil {
 		problem(w, 400, err.Error())
 		return
 	}
-	respond(w, 201, sub)
+	if id == 0 {
+		respond(w, 201, sub)
+	} else {
+		respond(w, 200, sub)
+	}
 }
 
 func (s server) subscription(w http.ResponseWriter, r *http.Request) {
@@ -193,6 +225,9 @@ func (s server) subscription(w http.ResponseWriter, r *http.Request) {
 	action := r.PathValue("action")
 	if r.Method == http.MethodDelete {
 		action = "delete"
+	} else if action == "edit" {
+		s.save(w, r, id)
+		return
 	} else if action != "sync" && action != "enable" && action != "disable" {
 		problem(w, 404, "不支持该订阅操作")
 		return
@@ -211,7 +246,7 @@ func (s server) task(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	action := r.PathValue("action")
-	if action != "pause" && action != "resume" && action != "retry" {
+	if action != "pause" && action != "resume" && action != "retry" && action != "organize" {
 		problem(w, 404, "不支持该下载操作")
 		return
 	}

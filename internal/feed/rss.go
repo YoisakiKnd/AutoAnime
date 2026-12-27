@@ -19,22 +19,29 @@ var errRSS = errors.New("无法解析 RSS，请检查订阅地址及 XML 格式"
 // Match uses case-insensitive Go regular expressions. Validate both filters
 // even if the title fails the first one (including during subscription setup).
 func Match(sub model.Subscription, title string) (bool, error) {
-	matched := true
+	filter, err := CompileFilter(sub)
+	return err == nil && filter(title), err
+}
+
+func CompileFilter(sub model.Subscription) (func(string) bool, error) {
+	var include, exclude *regexp.Regexp
 	if sub.Include != "" {
 		re, err := regexp.Compile("(?i)" + sub.Include)
 		if err != nil {
-			return false, errors.New("包含正则表达式无效")
+			return nil, errors.New("包含正则表达式无效")
 		}
-		matched = re.MatchString(title)
+		include = re
 	}
 	if sub.Exclude != "" {
 		re, err := regexp.Compile("(?i)" + sub.Exclude)
 		if err != nil {
-			return false, errors.New("排除正则表达式无效")
+			return nil, errors.New("排除正则表达式无效")
 		}
-		matched = matched && !re.MatchString(title)
+		exclude = re
 	}
-	return matched, nil
+	return func(title string) bool {
+		return (include == nil || include.MatchString(title)) && (exclude == nil || !exclude.MatchString(title))
+	}, nil
 }
 
 // Match local XML names, so prefixed elements and the torrent extension

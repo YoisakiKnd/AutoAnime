@@ -88,7 +88,7 @@ func (a *App) downloads(c *ui.Context, narrow bool) {
 		if t.Status == "completed" {
 			done++
 		}
-		if a.filter == 0 || a.filter == 1 && t.Status != "completed" || a.filter == 2 && t.Status == "completed" || a.filter == 3 && t.Status == "error" {
+		if a.filter == 0 || a.filter == 1 && t.Status != "completed" || a.filter == 2 && t.Status == "completed" || a.filter == 3 && (t.Status == "error" || t.LibraryError != "") {
 			visible = append(visible, t)
 		}
 	}
@@ -175,6 +175,9 @@ func (a *App) taskCard(c *ui.Context, t model.Task, name string, narrow bool) {
 			ui.Text(c, t.Title).Grow(1).FontSize(15).FontWeight(600).MaxLines(2).Tooltip(t.Title)
 			badge(c, style.status, style.fg, style.bg)
 		})
+		if t.Episode > 0 {
+			name = strings.TrimSpace(fmt.Sprintf("S%02dE%02d   %s", t.Season, t.Episode, name))
+		}
 		if name != "" {
 			label(c, name).SingleLine()
 		}
@@ -203,6 +206,16 @@ func (a *App) taskCard(c *ui.Context, t model.Task, name string, narrow bool) {
 		if t.Error != "" {
 			label(c, t.Error).TextColor(red).MaxLines(4).Tooltip(t.Error)
 		}
+		if t.LibraryPath != "" {
+			label(c, "已入库  ·  "+t.LibraryPath).TextColor(green).MaxLines(3).Tooltip(t.LibraryPath)
+		} else if t.LibraryError != "" {
+			ui.Row(c).Gap(8).Children(func() {
+				label(c, t.LibraryError).Grow(1).TextColor(red).LineHeight(1.5)
+				button(c, "重试整理", nil, false).Disabled(a.busy != "").OnClick(func() { a.task(t.Hash, "organize") })
+			})
+		} else if t.Status == "completed" && t.Series != "" {
+			label(c, "等待整理到媒体库…").TextColor(blue)
+		}
 	})
 }
 
@@ -212,11 +225,19 @@ func (a *App) subscriptions(c *ui.Context) {
 		a.empty(c, "还没有订阅", "粘贴 RSS 地址，预览匹配结果，再开始追番。", true)
 		return
 	}
+	bySub := map[int64][]model.Task{}
+	for _, t := range a.state.Tasks {
+		bySub[t.SubscriptionID] = append(bySub[t.SubscriptionID], t)
+	}
 	for _, s := range chunk(subs, &a.index) {
 		card(c.Key(s.ID)).Padding(17).Gap(10).Children(func() {
 			ui.Row(c).Gap(10).Children(func() {
-				ui.Icon(c, feed).FontSize(18).TextColor(blue)
-				ui.Text(c, s.Name).Grow(1).FontSize(16).FontWeight(650).SingleLine().Tooltip(s.Name)
+				if s.Rule.Cover != "" {
+					a.poster(c, s.Rule.Cover, 49, 68)
+				} else {
+					ui.Icon(c, feed).FontSize(18).TextColor(blue)
+				}
+				ui.Text(c, s.Name).Grow(1).FontSize(16).FontWeight(650).MaxLines(3).Tooltip(s.Name)
 				if !s.Enabled {
 					badge(c, "已停用", muted, canvas)
 				} else if s.LastError != "" {
@@ -230,6 +251,9 @@ func (a *App) subscriptions(c *ui.Context) {
 				host = u.Hostname()
 			}
 			label(c, host+"   ·   检查："+checkedAt(s.LastCheck)).SingleLine()
+			if s.Rule.Season > 0 {
+				seriesProgress(c, s.Rule, bySub[s.ID])
+			}
 			if s.Include != "" {
 				label(c, "包含    "+s.Include).MaxLines(2).Tooltip(s.Include)
 			}
@@ -239,19 +263,71 @@ func (a *App) subscriptions(c *ui.Context) {
 			if s.LastError != "" {
 				label(c, s.LastError).TextColor(red).MaxLines(4).Tooltip(s.LastError)
 			}
-			ui.Row(c).Gap(8).MarginTop(2).Children(func() {
+			ui.Row(c).Gap(5).MarginTop(2).Children(func() {
 				title, action := "启用", "enable"
 				if s.Enabled {
 					title, action = "停用", "disable"
 				}
-				button(c, "同步", refreshIcon, false).Disabled(!s.Enabled || a.busy != "").OnClick(func() { a.subscription(s.ID, "sync") })
-				button(c, title, nil, false).Disabled(a.busy != "").OnClick(func() { a.subscription(s.ID, action) })
+				button(c, "选集 / 编辑", nil, true).PaddingX(7).Disabled(a.busy != "" || a.api == nil).OnClick(func() { a.draft = s; a.navigate(create) })
+				button(c, "同步", nil, false).PaddingX(7).Disabled(!s.Enabled || a.busy != "").OnClick(func() { a.subscription(s.ID, "sync") })
+				button(c, title, nil, false).PaddingX(7).Disabled(a.busy != "").OnClick(func() { a.subscription(s.ID, action) })
 				ui.Spacer(c)
-				button(c, "删除", nil, false).TextColor(red).Disabled(a.busy != "").OnClick(func() { a.removing = s; a.confirm = true })
+				button(c, "删除", nil, false).PaddingX(7).TextColor(red).Disabled(a.busy != "").OnClick(func() { a.removing = s; a.confirm = true })
 			})
 		})
 	}
 	pager(c, &a.index, len(subs))
+}
+
+func seriesProgress(c *ui.Context, r model.Rule, tasks []model.Task) {
+	seen := map[int]bool{}
+	first, last, done := max(r.From, 1), 0, 0
+	for _, t := range tasks {
+		if t.Season != r.Season || t.Episode < first || r.To > 0 && t.Episode > r.To {
+			continue
+		}
+		seen[t.Episode] = true
+		last = max(last, t.Episode)
+		if t.Status == "completed" {
+			done++
+		}
+	}
+	ui.Row(c).Gap(5).Children(func() {
+		badge(c, fmt.Sprintf("S%02d", r.Season), blue, ice)
+		if r.Quality != "" {
+			badge(c, r.Quality, muted, canvas)
+		}
+		if r.Subtitle != "" {
+			badge(c, r.Subtitle, muted, canvas)
+		}
+		if r.Series != "" {
+			badge(c, "自动入库", green, mint)
+		}
+	})
+	if last == 0 {
+		label(c, "等待首集 · 可在「选集 / 编辑」中补番").LineHeight(1.5)
+		return
+	}
+	count := max(last, r.To) - first + 1
+	label(c, fmt.Sprintf("追至 E%02d   ·   已完成 %d 集   ·   队列 %d 集", last, done, len(seen)-done)).LineHeight(1.4)
+	ui.Box(c).Height(5).Radius(3).Background(faint).Children(func() {
+		if done > 0 {
+			ui.Box(c).Height(5).Radius(3).Background(green).WidthPercent(float32(done) * 100 / float32(count))
+		}
+	})
+	var missing []string
+	for n := first; n < last && len(missing) < 6; n++ {
+		if !seen[n] {
+			missing = append(missing, fmt.Sprintf("E%02d", n))
+		}
+	}
+	if len(missing) > 0 {
+		msg := "未添加：" + strings.Join(missing, "、")
+		if total := last - first + 1 - len(seen); total > len(missing) {
+			msg += fmt.Sprintf(" 等 %d 集", total)
+		}
+		label(c, msg).TextColor(amber).LineHeight(1.5)
+	}
 }
 
 // Bound the number of controls built per frame, including large feed previews.

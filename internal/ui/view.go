@@ -3,6 +3,7 @@ package ui
 import (
 	"strconv"
 
+	"autoanime/internal/model"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -109,6 +110,8 @@ func (a *App) View(c *ui.Context) {
 					a.banner(c, a.notice, a.failed, true)
 				}
 				switch a.page {
+				case calendar:
+					a.calendarPage(c)
 				case discover:
 					a.mikanPage(c, w < 640)
 				case create:
@@ -151,7 +154,7 @@ func (a *App) navigation(c *ui.Context, compact bool) {
 	} else {
 		bar.Width(204).Padding(26, 16).Gap(7).BorderWidth(0, 1, 0, 0)
 	}
-	locked := a.busy != "" && (a.page == create || a.page == connection || a.page == discover)
+	locked := a.busy != "" && (a.page == create || a.page == connection || a.page == discover || a.page == calendar)
 	w, _ := c.Size()
 	status, color := a.status()
 	bar.Children(func() {
@@ -183,11 +186,12 @@ func (a *App) navigation(c *ui.Context, compact bool) {
 			}{
 				{downloads, "下载任务", down, len(a.state.Tasks)},
 				{subscriptions, "我的订阅", feed, len(a.state.Subscriptions)},
+				{calendar, "新番日历", calendarIcon, -1},
 				{discover, "蜜柑搜索", searchIcon, -1},
 			} {
 				b := ui.ButtonBase(c).Height(42).PaddingX(12).Gap(10).Radius(10).Label(item.title).TextColor(muted).Cursor(ui.CursorPointer)
 				if compact {
-					b.Grow(1).Height(36).PaddingX(5).Gap(5)
+					b.Grow(1).Height(36).PaddingX(2).Gap(4)
 				} else {
 					b.Justify(ui.Start)
 				}
@@ -196,8 +200,16 @@ func (a *App) navigation(c *ui.Context, compact bool) {
 				} else if b.Hovered() {
 					b.Background(canvas)
 				}
-				b.Disabled(locked).OnClick(func() { a.navigate(item.page) }).Children(func() {
-					if w >= 380 {
+				b.Disabled(locked).OnClick(func() {
+					if item.page == calendar || item.page == discover {
+						a.mikan.show = model.MikanOption{}
+					}
+					a.navigate(item.page)
+					if item.page == calendar && a.week == nil {
+						a.loadCalendar()
+					}
+				}).Children(func() {
+					if w >= 430 {
 						ui.Icon(c, item.icon).FontSize(18)
 					}
 					ui.Text(c, item.title).FontSize(14).FontWeight(600)
@@ -229,7 +241,10 @@ func (a *App) navigation(c *ui.Context, compact bool) {
 }
 
 func (a *App) header(c *ui.Context, narrow bool) {
-	title := []string{"追番工作台", "我的订阅", "新建订阅", "连接设置", "蜜柑搜索"}[a.page]
+	title := []string{"追番工作台", "我的订阅", "新建订阅", "连接设置", "蜜柑搜索", "新番日历"}[a.page]
+	if a.page == create && a.draft.ID != 0 {
+		title = "选集与编辑"
+	}
 	ui.Row(c).Gap(10).Children(func() {
 		if a.page == create || a.page == connection {
 			symbol(c, "返回", backIcon).Disabled(a.busy != "").OnClick(func() { a.navigate(a.previous) })
@@ -239,7 +254,10 @@ func (a *App) header(c *ui.Context, narrow bool) {
 			size = 22
 		}
 		ui.Text(c, title).FontSize(size).FontWeight(700).Grow(1).SingleLine()
-		if a.page == create {
+		if a.page == calendar {
+			symbol(c, "刷新日历", refreshIcon).Disabled(a.busy != "" || a.api == nil).OnClick(a.loadCalendar)
+		}
+		if a.page == create && a.draft.ID == 0 {
 			button(c, "按番名搜索", searchIcon, false).Disabled(a.busy != "" || a.api == nil).OnClick(func() { a.navigate(discover) })
 		}
 		if a.page == downloads || a.page == subscriptions {

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -40,6 +41,23 @@ CREATE TABLE accepted (
  guid TEXT PRIMARY KEY NOT NULL, hash TEXT NOT NULL REFERENCES tasks(hash)
 );
 PRAGMA user_version = 1;`
+
+// Legacy feeds remain generic RSS. Pending items and tasks snapshot their
+// episode and destination so future edits cannot retarget a download.
+const seriesSchema = `
+ALTER TABLE subscriptions ADD COLUMN rule TEXT NOT NULL DEFAULT '{}';
+ALTER TABLE entries ADD COLUMN season INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entries ADD COLUMN episode INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE entries ADD COLUMN series TEXT NOT NULL DEFAULT '';
+CREATE INDEX seen_episode ON entries(subscription_id, season, episode);
+ALTER TABLE tasks ADD COLUMN season INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN episode INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE tasks ADD COLUMN series TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN library_path TEXT NOT NULL DEFAULT '';
+ALTER TABLE tasks ADD COLUMN library_error TEXT NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX single_episode ON tasks(subscription_id,season,episode) WHERE episode>0;
+CREATE INDEX awaiting_library ON tasks(hash) WHERE series<>'' AND library_path='' AND library_error='' AND add_error='';
+PRAGMA user_version = 2;`
 
 func openDB(ctx context.Context, dir string) (*sql.DB, error) {
 	if err := ctx.Err(); err != nil {
@@ -124,24 +142,34 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err = tx.ExecContext(ctx, schema); err != nil {
 			return err
 		}
+		fallthrough
 	case 1:
+		if _, err = tx.ExecContext(ctx, seriesSchema); err != nil {
+			return err
+		}
+	case 2:
 	default:
 		return fmt.Errorf("不支持的数据库版本 %d", version)
 	}
 	return tx.Commit()
 }
 
-// stage commits the first successful snapshot and the subscription together.
-// A nonempty URL is a durable work item. A retry can refresh a signed URL, but
-// cannot turn a previously baselined GUID back into a download.
-func (s *Service) stage(ctx context.Context, sub *model.Subscription, items []model.Item, download bool) error {
+var errSelection = errors.New("所选发布已变化、已在队列中或同集多选，请重新预览")
+
+// A nil save denotes a scheduled sync. Explicit saves establish a baseline
+// for everything except a requested backfill or selected release keys.
+func (s *Service) stage(ctx context.Context, sub *model.Subscription, items []model.Item, save *model.SaveRequest) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	rule, err := json.Marshal(sub.Rule)
+	if err != nil {
+		return err
+	}
 	if sub.ID == 0 {
-		res, err := tx.ExecContext(ctx, `INSERT INTO subscriptions(name,url,include,exclude,last_check) VALUES(?,?,?,?,?)`, sub.Name, sub.URL, sub.Include, sub.Exclude, sub.LastCheck)
+		res, err := tx.ExecContext(ctx, `INSERT INTO subscriptions(name,url,include,exclude,last_check,rule) VALUES(?,?,?,?,?,?)`, sub.Name, sub.URL, sub.Include, sub.Exclude, sub.LastCheck, string(rule))
 		if err != nil {
 			return err
 		}
@@ -149,23 +177,95 @@ func (s *Service) stage(ctx context.Context, sub *model.Subscription, items []mo
 		if err != nil {
 			return err
 		}
+	} else if save != nil {
+		err = tx.QueryRowContext(ctx, `UPDATE subscriptions SET name=?,url=?,include=?,exclude=?,last_check=?,last_error='',rule=? WHERE id=? RETURNING enabled`, sub.Name, sub.URL, sub.Include, sub.Exclude, sub.LastCheck, string(rule), sub.ID).Scan(&sub.Enabled)
+		if err != nil {
+			return err
+		}
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO entries(subscription_id,guid,title,url)
- SELECT ?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM accepted WHERE guid=?)
- ON CONFLICT(subscription_id,guid) DO UPDATE SET title=excluded.title, url=excluded.url WHERE entries.url <> ''`)
+	selected := map[string]bool{}
+	if save != nil {
+		for _, key := range save.Selected {
+			selected[key] = true
+		}
+	}
+	if err = markTaken(ctx, tx, *sub, items, save == nil); err != nil {
+		return err
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO entries(subscription_id,guid,title,url,season,episode,series)
+ VALUES(?,?,?,?,?,?,?) ON CONFLICT(subscription_id,guid) DO UPDATE SET title=excluded.title, url=excluded.url,
+ season=excluded.season,episode=excluded.episode,series=excluded.series WHERE entries.url=''`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
+	claimed := map[int]bool{}
+	// Stage requested releases first so the RSS order cannot override a
+	// user's choice. Otherwise the first matching release wins per episode.
+	if len(selected) > 0 {
+		var chosen, rest []model.Item
+		for _, item := range items {
+			if selected[item.Key] {
+				chosen = append(chosen, item)
+			} else {
+				rest = append(rest, item)
+			}
+		}
+		items = append(chosen, rest...)
+	}
 	for _, item := range items {
+		if item.Taken {
+			// Refresh an expiring URL only for the same staged release.
+			if _, err = tx.ExecContext(ctx, `UPDATE entries SET url=? WHERE subscription_id=? AND guid=? AND url<>'' AND title=?`, item.URL, sub.ID, item.GUID, item.Title); err != nil {
+				return err
+			}
+			continue
+		}
+		if claimed[item.Episode] {
+			continue
+		}
+		explicit := save != nil && (save.Backfill || selected[item.Key])
+		download := save == nil || explicit
 		if !download {
 			item.Title, item.URL = "", ""
 		}
-		if _, err = stmt.ExecContext(ctx, sub.ID, item.GUID, item.Title, item.URL, item.GUID); err != nil {
+		result, err := stmt.ExecContext(ctx, sub.ID, item.GUID, item.Title, item.URL, sub.Rule.Season, item.Episode, sub.Rule.Series)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n > 0 && item.Episode > 0 {
+			claimed[item.Episode] = true
+		}
+		delete(selected, item.Key)
+	}
+	if len(selected) > 0 {
+		return errSelection
+	}
+	return tx.Commit()
+}
+
+// Scheduled polls also respect the initial baseline by episode, not only
+// GUID. Explicit picks may revisit the baseline but never duplicate work.
+func markTaken(ctx context.Context, tx *sql.Tx, sub model.Subscription, items []model.Item, baseline bool) error {
+	check, err := tx.PrepareContext(ctx, `SELECT EXISTS(SELECT 1 FROM accepted WHERE guid=?1)
+ OR EXISTS(SELECT 1 FROM entries WHERE subscription_id=?2 AND guid=?1 AND (url<>'' OR ?5))
+ OR (?4>0 AND (EXISTS(SELECT 1 FROM tasks WHERE subscription_id=?2 AND season=?3 AND episode=?4 AND episode>0)
+ OR EXISTS(SELECT 1 FROM entries WHERE subscription_id=?2 AND season=?3 AND episode=?4 AND (url<>'' OR ?5))))`)
+	if err != nil {
+		return err
+	}
+	defer check.Close()
+	for i := range items {
+		it := &items[i]
+		if err = check.QueryRowContext(ctx, it.GUID, sub.ID, sub.Rule.Season, it.Episode, baseline).Scan(&it.Taken); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return nil
 }
 
 func (s *Service) pending(ctx context.Context, id int64) ([]model.Item, error) {
@@ -193,34 +293,40 @@ func (s *Service) accept(ctx context.Context, id int64, item model.Item, hash st
 		return false, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `DELETE FROM entries WHERE guid=? AND url<>''
- AND EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND enabled)`, item.GUID, id)
+	res, err := tx.ExecContext(ctx, `INSERT INTO tasks(hash,subscription_id,title,metadata,season,episode,series)
+ SELECT ?,subscription_id,title,?,season,episode,series FROM entries WHERE subscription_id=? AND guid=? AND url<>''
+ AND EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND enabled) ON CONFLICT(hash) DO NOTHING`, hash, data, id, item.GUID, id)
 	if err != nil {
 		return false, err
 	}
 	n, err := res.RowsAffected()
-	if err != nil || n == 0 {
+	if err != nil {
 		return false, err
 	}
-	res, err = tx.ExecContext(ctx, `INSERT INTO tasks(hash,subscription_id,title,metadata) VALUES(?,?,?,?) ON CONFLICT(hash) DO NOTHING`, hash, id, item.Title, data)
+	created := n == 1
+	res, err = tx.ExecContext(ctx, `DELETE FROM entries WHERE guid=? AND url<>'' AND EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND enabled)`, item.GUID, id)
 	if err != nil {
 		return false, err
 	}
 	n, err = res.RowsAffected()
-	if err != nil {
+	if err != nil || n == 0 {
 		return false, err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO accepted(guid,hash) VALUES(?,?)`, item.GUID, hash); err != nil {
 		return false, err
 	}
-	return n == 1, tx.Commit()
+	return created, tx.Commit()
 }
 
-const selectSubscriptions = `SELECT id,name,url,include,exclude,enabled,last_check,last_error FROM subscriptions`
+const selectSubscriptions = `SELECT id,name,url,include,exclude,enabled,last_check,last_error,rule FROM subscriptions`
 
 func scanSub(row interface{ Scan(...any) error }) (model.Subscription, error) {
 	var sub model.Subscription
-	err := row.Scan(&sub.ID, &sub.Name, &sub.URL, &sub.Include, &sub.Exclude, &sub.Enabled, &sub.LastCheck, &sub.LastError)
+	var rule string
+	err := row.Scan(&sub.ID, &sub.Name, &sub.URL, &sub.Include, &sub.Exclude, &sub.Enabled, &sub.LastCheck, &sub.LastError, &rule)
+	if err == nil {
+		err = json.Unmarshal([]byte(rule), &sub.Rule)
+	}
 	return sub, err
 }
 
@@ -242,7 +348,7 @@ func (s *Service) subscriptions(ctx context.Context) ([]model.Subscription, erro
 }
 
 func (s *Service) tasks(ctx context.Context) ([]model.Task, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT hash,subscription_id,title,add_error FROM tasks ORDER BY rowid DESC")
+	rows, err := s.db.QueryContext(ctx, "SELECT hash,subscription_id,title,add_error,season,episode,series,library_path,library_error FROM tasks ORDER BY rowid DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +356,7 @@ func (s *Service) tasks(ctx context.Context) ([]model.Task, error) {
 	tasks := []model.Task{}
 	for rows.Next() {
 		var task model.Task
-		if err = rows.Scan(&task.Hash, &task.SubscriptionID, &task.Title, &task.Error); err != nil {
+		if err = rows.Scan(&task.Hash, &task.SubscriptionID, &task.Title, &task.Error, &task.Season, &task.Episode, &task.Series, &task.LibraryPath, &task.LibraryError); err != nil {
 			return nil, err
 		}
 		tasks = append(tasks, task)

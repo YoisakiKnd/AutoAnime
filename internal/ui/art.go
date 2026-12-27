@@ -7,18 +7,19 @@ func stroke(path string) *ui.SVG {
 }
 
 var (
-	searchIcon  = stroke("M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.2 15.2 21 21")
-	plus        = stroke("M5 12h14M12 5v14")
-	down        = stroke("M12 3v12m-5-5 5 5 5-5M3 14v4q0 3 3 3h12q3 0 3-3v-4")
-	feed        = stroke("M4 4a16 16 0 0 1 16 16M4 10a10 10 0 0 1 10 10M7 18.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z")
-	speed       = stroke("M3.8 18A9.5 9.5 0 1 1 20.2 18H3.8ZM12 14l5-6M6 12h.5M8 8l.5.5M12 6v.5M18 12h-.5")
-	check       = stroke("M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM7.5 12l3 3 6-6")
-	serverIcon  = stroke("M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 12h18M7 7.5h1m-1 9h1")
-	refreshIcon = stroke("M20.5 10a8.5 8.5 0 0 0-15-3l-2 3m0-6v6H9m-5.5 4a8.5 8.5 0 0 0 15 3l2-3m0 6v-6H15")
-	closeIcon   = stroke("M6 6l12 12M18 6 6 18")
-	backIcon    = stroke("M10 5l-7 7 7 7M3 12h18")
-	tune        = stroke("M3 7h4m5 0h9M3 17h10m5 0h3M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm6 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z")
-	logo        = ui.MustParseSVG([]byte(`<svg viewBox="0 0 40 40">
+	calendarIcon = stroke("M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM7 3v4m10-4v4M3 10h18M7 14h2m3 0h2m3 0h.5M7 17h2m3 0h2")
+	searchIcon   = stroke("M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0ZM15.2 15.2 21 21")
+	plus         = stroke("M5 12h14M12 5v14")
+	down         = stroke("M12 3v12m-5-5 5 5 5-5M3 14v4q0 3 3 3h12q3 0 3-3v-4")
+	feed         = stroke("M4 4a16 16 0 0 1 16 16M4 10a10 10 0 0 1 10 10M7 18.5a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z")
+	speed        = stroke("M3.8 18A9.5 9.5 0 1 1 20.2 18H3.8ZM12 14l5-6M6 12h.5M8 8l.5.5M12 6v.5M18 12h-.5")
+	check        = stroke("M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0ZM7.5 12l3 3 6-6")
+	serverIcon   = stroke("M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 12h18M7 7.5h1m-1 9h1")
+	refreshIcon  = stroke("M20.5 10a8.5 8.5 0 0 0-15-3l-2 3m0-6v6H9m-5.5 4a8.5 8.5 0 0 0 15 3l2-3m0 6v-6H15")
+	closeIcon    = stroke("M6 6l12 12M18 6 6 18")
+	backIcon     = stroke("M10 5l-7 7 7 7M3 12h18")
+	tune         = stroke("M3 7h4m5 0h9M3 17h10m5 0h3M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Zm6 10a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z")
+	logo         = ui.MustParseSVG([]byte(`<svg viewBox="0 0 40 40">
  <path fill="white" d="M6 12Q6 4 11 8L17 12H23L29 8Q34 4 34 12V26Q34 33 27 33H13Q6 33 6 26Z"/>
  <path fill="#5965EC" d="M17 17Q17 15 19 16L27 21Q28 22 27 23L19 28Q17 29 17 27Z"/>
  </svg>`))

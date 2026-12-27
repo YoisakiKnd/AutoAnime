@@ -81,10 +81,13 @@ func (s *Service) Task(ctx context.Context, hash, action string) error {
 		return err
 	}
 	defer done()
+	hash = strings.ToLower(hash)
+	if action == "organize" {
+		return s.retryLibrary(ctx, hash)
+	}
 	if action != "pause" && action != "resume" && action != "retry" {
 		return errors.New("不支持的下载操作")
 	}
-	hash = strings.ToLower(hash)
 	s.commands.Lock()
 	defer s.commands.Unlock()
 	var addError string

@@ -18,7 +18,19 @@ func (s *Service) Preview(ctx context.Context, sub model.Subscription) ([]model.
 		return nil, err
 	}
 	defer done()
-	return s.matches(ctx, sub)
+	items, err := s.matches(ctx, sub)
+	if err != nil {
+		return nil, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, storageError(err)
+	}
+	defer tx.Rollback()
+	if err = markTaken(ctx, tx, sub, items, false); err != nil {
+		return nil, storageError(err)
+	}
+	return items, nil
 }
 
 func (s *Service) matches(ctx context.Context, sub model.Subscription) ([]model.Item, error) {
@@ -30,7 +42,11 @@ func (s *Service) matches(ctx context.Context, sub model.Subscription) ([]model.
 		return nil, errors.New("每条过滤规则最多 1024 字节")
 	}
 	// Check even when the feed is empty; reject invalid filters before dialing.
-	if _, err := feed.Match(sub, ""); err != nil {
+	if err := feed.ValidateRule(sub.Rule); err != nil {
+		return nil, err
+	}
+	filter, err := feed.CompileFilter(sub)
+	if err != nil {
 		return nil, err
 	}
 	items, err := s.feed.Fetch(ctx, sub.URL)
@@ -42,11 +58,7 @@ func (s *Service) matches(ctx context.Context, sub model.Subscription) ([]model.
 		if ctx.Err() != nil {
 			return nil, storageError(ctx.Err())
 		}
-		ok, err := feed.Match(sub, item.Title)
-		if err != nil {
-			return nil, err
-		}
-		if ok {
+		if filter(item.Title) && feed.Select(&item, sub.Rule) {
 			matched = append(matched, item)
 		}
 	}
@@ -56,24 +68,56 @@ func (s *Service) matches(ctx context.Context, sub model.Subscription) ([]model.
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
 func (s *Service) Create(ctx context.Context, input model.Subscription, backfill bool) (model.Subscription, error) {
+	return s.Save(ctx, 0, model.SaveRequest{Subscription: input, Backfill: backfill})
+}
+
+// Save always fetches a fresh snapshot. Selection keys resolve only within
+// that filtered feed; the client never supplies a metadata URL or task hash.
+func (s *Service) Save(ctx context.Context, id int64, req model.SaveRequest) (model.Subscription, error) {
 	ctx, done, err := s.enter(ctx)
 	if err != nil {
 		return model.Subscription{}, err
 	}
 	defer done()
-	sub := model.Subscription{Name: strings.TrimSpace(input.Name), URL: strings.TrimSpace(input.URL), Include: input.Include, Exclude: input.Exclude, Enabled: true}
+	if len(req.Selected) > 0 && req.Backfill || len(req.Selected) > 512 {
+		return model.Subscription{}, errSelection
+	}
+	input := req.Subscription
+	sub := model.Subscription{ID: id, Name: strings.TrimSpace(input.Name), URL: strings.TrimSpace(input.URL), Include: input.Include, Exclude: input.Exclude, Enabled: true, Rule: input.Rule}
 	if sub.Name == "" || len(sub.Name) > 256 {
 		return model.Subscription{}, errors.New("请填写订阅名称（最多 256 字节）")
+	}
+	var release func()
+	if id != 0 {
+		ctx, release, err = s.claim(ctx, id)
+		if err != nil {
+			return model.Subscription{}, err
+		}
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
 	}
 	items, err := s.matches(ctx, sub)
 	if err != nil {
 		return model.Subscription{}, err
 	}
 	sub.LastCheck = now()
-	if err = s.stage(ctx, &sub, items, backfill); err != nil {
+	if err = s.stage(ctx, &sub, items, &req); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.Subscription{}, errors.New("订阅不存在")
+		}
+		if errors.Is(err, errSelection) {
+			return model.Subscription{}, errSelection
+		}
 		return model.Subscription{}, storageError(err)
 	}
-	if backfill && len(items) > 0 {
+	if release != nil {
+		release()
+		release = nil
+	}
+	if sub.Enabled && (req.Backfill || len(req.Selected) > 0) && len(items) > 0 {
 		s.poll(s.ctx, sub.ID, false, true)
 	}
 	return sub, nil
@@ -118,24 +162,31 @@ func (s *Service) Subscription(ctx context.Context, id int64, action string) err
 	return nil
 }
 
-// One owner per subscription. The slot bounds concurrent background requests;
-// the mutex is released before waiting for either a slot or the network.
-func (s *Service) poll(ctx context.Context, id int64, fetch, async bool) error {
+// A rule edit and a poll must never stage competing snapshots.
+func (s *Service) claim(ctx context.Context, id int64) (context.Context, func(), error) {
 	s.mu.Lock()
 	if s.active[id] != nil {
 		s.mu.Unlock()
-		return errors.New("该订阅正在同步，请稍后再试")
+		return nil, nil, errors.New("该订阅正在同步，请稍后再试")
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	s.active[id] = cancel
 	s.mu.Unlock()
+	return ctx, func() {
+		cancel()
+		s.mu.Lock()
+		delete(s.active, id)
+		s.mu.Unlock()
+	}, nil
+}
+
+func (s *Service) poll(ctx context.Context, id int64, fetch, async bool) error {
+	ctx, release, err := s.claim(ctx, id)
+	if err != nil {
+		return err
+	}
 	run := func() error {
-		defer func() {
-			cancel()
-			s.mu.Lock()
-			delete(s.active, id)
-			s.mu.Unlock()
-		}()
+		defer release()
 		select {
 		case s.slots <- struct{}{}:
 			defer func() { <-s.slots }()
@@ -167,7 +218,7 @@ func (s *Service) syncOne(ctx context.Context, id int64, fetch bool) error {
 		items, err := s.matches(ctx, sub)
 		if err != nil {
 			failure = err
-		} else if err = s.stage(ctx, &sub, items, true); err != nil {
+		} else if err = s.stage(ctx, &sub, items, nil); err != nil {
 			failure = storageError(err)
 		}
 	}

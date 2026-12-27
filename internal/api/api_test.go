@@ -23,8 +23,9 @@ func (f *fake) State(context.Context) (model.State, error) { return model.State{
 func (f *fake) Preview(_ context.Context, s model.Subscription) ([]model.Item, error) {
 	return []model.Item{{GUID: "1", Title: s.Name, URL: s.URL}}, f.err
 }
-func (f *fake) Create(_ context.Context, s model.Subscription, b bool) (model.Subscription, error) {
-	f.backfill = b
+func (f *fake) Save(_ context.Context, id int64, req model.SaveRequest) (model.Subscription, error) {
+	f.id, f.backfill = id, req.Backfill
+	s := req.Subscription
 	s.ID = 7
 	return s, f.err
 }
@@ -120,6 +121,10 @@ func TestRoutes(t *testing.T) {
 	if f.backfill {
 		t.Fatal("backfill should default to false")
 	}
+	check(t, h, request("POST", "/api/subscriptions/5/edit", `{"subscription":{"name":"番剧"},"selected":["one"]}`), 200)
+	if f.id != 5 || f.backfill {
+		t.Fatal(f)
+	}
 	for _, op := range []string{"enable", "disable", "sync"} {
 		check(t, h, request("POST", "/api/subscriptions/3/"+op, ""), 204)
 		if f.id != 3 || f.action != op {
@@ -131,7 +136,7 @@ func TestRoutes(t *testing.T) {
 		t.Fatal(f)
 	}
 	hash := strings.Repeat("AB", 20)
-	for _, op := range []string{"pause", "resume", "retry"} {
+	for _, op := range []string{"pause", "resume", "retry", "organize"} {
 		check(t, h, request("POST", "/api/tasks/"+hash+"/"+op, ""), 204)
 		if f.hash != strings.ToLower(hash) || f.action != op {
 			t.Fatal(f)

@@ -17,7 +17,7 @@ import (
 	"github.com/anacrolix/torrent/metainfo"
 )
 
-const filename = "小样-02.bin"
+const filename = "小样-02.mkv"
 
 // The RSS, tracker and sole peer all live on loopback. Keep the peer out of
 // tracker responses until after the paused service has been shut down.

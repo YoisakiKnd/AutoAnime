@@ -88,11 +88,20 @@ func mikanAnchorID(tok html.Token, group bool) int64 {
 // Search cards and the group sidebar precede the (often multi-MiB) episode
 // table. Read only that prefix; never follow scraped links or use them as RSS.
 func parseMikan(r io.Reader, showID int64) ([]model.MikanOption, error) {
+	return parseCatalog(r, showID, false)
+}
+
+func parseCatalog(r io.Reader, showID int64, calendar bool) ([]model.MikanOption, error) {
 	z := html.NewTokenizer(io.LimitReader(r, 512<<10))
 	out := make([]model.MikanOption, 0)
 	seen := make(map[int64]bool)
 	var active int64
 	var title string
+	var cover string
+	day, limit := -1, 100
+	if calendar {
+		limit = 256
+	}
 	var text strings.Builder
 	recognized := false
 scan:
@@ -106,6 +115,22 @@ scan:
 		case html.StartTagToken:
 			tok := z.Token()
 			classes := strings.Fields(attr(tok, "class"))
+			if calendar && slices.Contains(classes, "sk-bangumi") {
+				d, err := strconv.Atoi(attr(tok, "data-dayofweek"))
+				day = -1
+				if err == nil && d >= 0 && d <= 8 {
+					day = d
+				}
+			}
+			if calendar && day < 0 {
+				continue
+			}
+			if tok.Data == "li" {
+				cover = ""
+			}
+			if src := attr(tok, "data-src"); src != "" && showID == 0 {
+				cover = coverKey(src)
+			}
 			if slices.Contains(classes, "episode-table") {
 				recognized = true
 				break scan
@@ -123,6 +148,9 @@ scan:
 				continue
 			}
 			active, title = mikanAnchorID(tok, showID != 0), ""
+			if calendar {
+				title = attr(tok, "title")
+			}
 			text.Reset()
 			if seen[active] {
 				active = 0
@@ -153,8 +181,12 @@ scan:
 			if showID != 0 {
 				rss = fmt.Sprintf("%s/RSS/Bangumi?bangumiId=%d&subgroupid=%d", mikanOrigin, showID, id)
 			}
-			out = append(out, model.MikanOption{ID: id, Name: name, URL: rss})
-			if len(out) == 100 {
+			entry := model.MikanOption{ID: id, Name: name, URL: rss, Cover: cover}
+			if calendar {
+				entry.Day = day
+			}
+			out = append(out, entry)
+			if len(out) == limit {
 				break scan
 			}
 		}

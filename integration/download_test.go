@@ -138,6 +138,7 @@ func TestSubscriptionDownload(t *testing.T) {
 	// the data and downloads directories are shared between service instances.
 	withServer(t, data, downloads, func(a app) {
 		sub := model.Subscription{Name: "本地测试", URL: src.url + "/rss/main", Include: "^小样", Exclude: "sp"}
+		sub.Rule = model.Rule{Season: 2, Series: "星海"}
 		a.request("GET", "state", "", nil, 401, nil)
 		a.request("POST", "preview", "incorrect", sub, 401, nil)
 		invalid := sub
@@ -176,6 +177,17 @@ func TestSubscriptionDownload(t *testing.T) {
 		}
 		a.command(action + "resume")
 		a.waitCompleted(src)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			task := a.onlyTask(src.hash)
+			if task.LibraryPath == "星海/Season 02/星海 - S02E02.mkv" {
+				break
+			}
+			if task.LibraryError != "" || time.Now().After(deadline) {
+				t.Fatalf("library export: %+v", task)
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
 		stats := src.seed.Stats()
 		sent := stats.BytesWrittenData.Int64()
 		if sent < int64(len(src.payload)) {
@@ -204,7 +216,16 @@ func TestSubscriptionDownload(t *testing.T) {
 		}
 		return filepath.Join(dir, name)
 	}
-	dir := onlyChild(downloads, src.hash, os.ModeDir)
+	dir := filepath.Join(downloads, src.hash)
+	library := onlyChild(filepath.Join(downloads, "媒体库", "星海", "Season 02"), "星海 - S02E02.mkv", 0)
+	copyData, err := os.ReadFile(library)
+	check(t, err)
+	if !bytes.Equal(copyData, src.payload) {
+		t.Fatal("media copy differs from seed")
+	}
+	if entries, err := os.ReadDir(downloads); err != nil || len(entries) != 2 {
+		t.Fatal(entries, err)
+	}
 	got, err := os.ReadFile(onlyChild(dir, filename, 0))
 	check(t, err)
 	if !bytes.Equal(src.payload, got) {

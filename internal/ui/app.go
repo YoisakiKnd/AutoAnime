@@ -22,6 +22,7 @@ const (
 	create
 	connection
 	discover
+	calendar
 )
 
 type App struct {
@@ -37,21 +38,29 @@ type App struct {
 	revision                       int
 	offline                        string
 
-	page, previous page
-	index          int
-	filter         int
-	draft          model.Subscription
-	mikan          mikanView
-	backfill       bool
-	preview        []model.Item
-	previewed      bool
-	showPreview    bool
-	previewPage    int
-	confirm        bool
-	removing       model.Subscription
-	busy, notice   string
-	failed         bool
-	until          time.Time
+	page, previous             page
+	index                      int
+	filter                     int
+	draft                      model.Subscription
+	mikan                      mikanView
+	week                       []model.MikanOption
+	day                        int
+	posters                    posterCache
+	options                    ruleFields
+	selected                   map[string]bool
+	backfill                   bool
+	preview                    []model.Item
+	previewed                  bool
+	showPreview                bool
+	previewPage                int
+	episodePage, episodeFilter int
+	previewDraft               model.Subscription
+	previewOptions             ruleFields
+	confirm                    bool
+	removing                   model.Subscription
+	busy, notice               string
+	failed                     bool
+	until                      time.Time
 }
 
 func New() *App {
@@ -125,7 +134,7 @@ func (a *App) tick(c *ui.Context) {
 }
 
 func (a *App) navigate(to page) {
-	if (to == create || to == connection) && (a.page == downloads || a.page == subscriptions || a.page == discover) {
+	if (to == create || to == connection) && (a.page == downloads || a.page == subscriptions || a.page == discover || a.page == calendar) {
 		a.previous = a.page
 	}
 	if to == connection {
@@ -135,9 +144,15 @@ func (a *App) navigate(to page) {
 	if a.page == connection {
 		a.password = ""
 	}
-	// A new visit must not inadvertently repeat an opted-in backfill.
+	// Never carry an edit target or an opted-in backfill to a new visit.
+	if a.page == create && to != create {
+		a.draft = model.Subscription{}
+		a.clearPreview()
+	}
 	if to == create {
 		a.backfill = false
+		a.options = fieldsFor(a.draft)
+		a.clearPreview()
 	}
 	a.page = to
 	a.index = 0
@@ -192,6 +207,8 @@ func (a *App) connect() {
 		a.offline, a.lastUpdate = "", time.Now()
 		a.draft, a.preview, a.previewed, a.backfill = model.Subscription{}, nil, false, false
 		a.mikan = mikanView{}
+		a.week = nil
+		a.posters = posterCache{}
 		a.filter = 0
 		a.navigate(downloads)
 		a.changed("已连接到 NAS")
@@ -200,13 +217,17 @@ func (a *App) connect() {
 
 func (a *App) submit(preview bool) {
 	api, sub, backfill := a.api, a.draft, a.backfill
+	if err := a.options.apply(&sub.Rule); err != nil {
+		a.fail(err)
+		return
+	}
 	sub.Name, sub.URL = strings.TrimSpace(sub.Name), strings.TrimSpace(sub.URL)
 	if sub.URL == "" || (!preview && sub.Name == "") {
 		a.fail(errors.New("请填写订阅名称和 RSS 地址"))
 		return
 	}
 	if preview {
-		a.preview, a.previewed = nil, false
+		a.clearPreview()
 		var items []model.Item
 		a.run("正在预览", func(ctx context.Context) error {
 			var err error
@@ -214,15 +235,26 @@ func (a *App) submit(preview bool) {
 			return err
 		}, func() {
 			a.preview, a.previewed, a.previewPage = items, true, 0
+			a.previewDraft, a.previewOptions = a.draft, a.options
 			a.showPreview = true
 		})
 		return
 	}
-	a.run("正在创建", func(ctx context.Context) error { return api.Create(ctx, sub, backfill) }, func() {
-		a.draft, a.preview, a.previewed, a.backfill = model.Subscription{}, nil, false, false
+	req := model.SaveRequest{Subscription: sub, Backfill: backfill}
+	for key := range a.selected {
+		req.Selected = append(req.Selected, key)
+	}
+	a.run("正在保存订阅", func(ctx context.Context) error { return api.Save(ctx, req) }, func() {
+		a.backfill = false
 		a.navigate(subscriptions)
-		if backfill {
-			a.changed("订阅已创建，将补下现有匹配项")
+		if len(req.Selected) > 0 || backfill {
+			if sub.ID != 0 && !sub.Enabled {
+				a.changed("已保存，启用并同步后补番")
+			} else {
+				a.changed("已保存，正在处理补番请求")
+			}
+		} else if sub.ID != 0 {
+			a.changed("订阅已更新，已有下载不受影响")
 		} else {
 			a.changed("订阅已创建，仅下载之后的新内容")
 		}
@@ -239,6 +271,6 @@ func (a *App) subscription(id int64, action string) {
 func (a *App) task(hash, action string) {
 	api := a.api
 	a.run("正在更新任务", func(ctx context.Context) error { return api.Task(ctx, hash, action) }, func() {
-		a.changed(map[string]string{"pause": "任务已暂停", "resume": "任务已继续", "retry": "已提交重试"}[action])
+		a.changed(map[string]string{"pause": "任务已暂停", "resume": "任务已继续", "retry": "已提交重试", "organize": "已提交整理重试"}[action])
 	})
 }

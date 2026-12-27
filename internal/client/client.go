@@ -79,6 +79,13 @@ func (c *Client) request(ctx context.Context, method, path string, payload, out 
 		}
 		return fmt.Errorf("服务请求失败（HTTP %d）", res.StatusCode)
 	}
+	if data, ok := out.(*[]byte); ok {
+		*data, err = io.ReadAll(io.LimitReader(res.Body, (512<<10)+1))
+		if err != nil || len(*data) > 512<<10 {
+			return errors.New("读取封面失败")
+		}
+		return nil
+	}
 	if out != nil && json.NewDecoder(io.LimitReader(res.Body, 32<<20)).Decode(out) != nil {
 		return errors.New("服务返回的数据无效或过大")
 	}
@@ -91,6 +98,18 @@ func (c *Client) State(ctx context.Context) (model.State, error) {
 	var s model.State
 	err := c.request(ctx, "GET", "state", nil, &s)
 	return s, err
+}
+
+func (c *Client) Calendar(ctx context.Context) ([]model.MikanOption, error) {
+	var shows []model.MikanOption
+	err := c.request(ctx, "GET", "mikan/calendar", nil, &shows)
+	return shows, err
+}
+
+func (c *Client) Cover(ctx context.Context, key string) ([]byte, error) {
+	var data []byte
+	err := c.request(ctx, "GET", "mikan/cover?key="+url.QueryEscape(key), nil, &data)
+	return data, err
 }
 
 func (c *Client) SearchMikan(ctx context.Context, query string) (model.MikanSearch, error) {
@@ -112,7 +131,16 @@ func (c *Client) Preview(ctx context.Context, sub model.Subscription) ([]model.I
 }
 
 func (c *Client) Create(ctx context.Context, sub model.Subscription, backfill bool) error {
-	return c.request(ctx, "POST", "subscriptions", map[string]any{"subscription": sub, "backfill": backfill}, nil)
+	sub.ID = 0
+	return c.Save(ctx, model.SaveRequest{Subscription: sub, Backfill: backfill})
+}
+
+func (c *Client) Save(ctx context.Context, req model.SaveRequest) error {
+	path := "subscriptions"
+	if req.Subscription.ID != 0 {
+		path += "/" + strconv.FormatInt(req.Subscription.ID, 10) + "/edit"
+	}
+	return c.request(ctx, "POST", path, req, nil)
 }
 
 func (c *Client) Subscription(ctx context.Context, id int64, action string) error {
@@ -131,7 +159,7 @@ func (c *Client) Task(ctx context.Context, hash, action string) error {
 		return errors.New("任务编号无效")
 	}
 	switch action {
-	case "pause", "resume", "retry":
+	case "pause", "resume", "retry", "organize":
 		return c.request(ctx, "POST", "tasks/"+url.PathEscape(hash)+"/"+action, nil, nil)
 	}
 	return errors.New("不支持的下载操作")

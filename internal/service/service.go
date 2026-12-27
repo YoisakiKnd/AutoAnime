@@ -14,8 +14,9 @@ import (
 )
 
 type Config struct {
-	DataDir  string
-	Interval time.Duration
+	DataDir    string
+	LibraryDir string
+	Interval   time.Duration
 }
 
 type downloader interface {
@@ -31,19 +32,20 @@ type source interface {
 }
 
 type Service struct {
-	db        *sql.DB
-	engine    downloader
-	feed      source
-	inspect   func([]byte) (string, error)
-	ctx       context.Context
-	cancel    context.CancelFunc
-	closeOnce sync.Once
-	closeErr  error
-	wg        sync.WaitGroup
-	mu        sync.Mutex // admission and ownership of active polls, never network I/O
-	active    map[int64]context.CancelFunc
-	slots     chan struct{}
-	commands  sync.Mutex // serialize engine mutations with their durable state
+	db           *sql.DB
+	engine       downloader
+	feed         source
+	inspect      func([]byte) (string, error)
+	ctx          context.Context
+	cancel       context.CancelFunc
+	closeOnce    sync.Once
+	closeErr     error
+	wg           sync.WaitGroup
+	mu           sync.Mutex // admission and ownership of active polls, never network I/O
+	active       map[int64]context.CancelFunc
+	slots        chan struct{}
+	commands     sync.Mutex // serialize engine mutations with their durable state
+	organizeWake chan struct{}
 }
 
 func Open(ctx context.Context, cfg Config, e *engine.Engine, f *feed.Client) (*Service, error) {
@@ -66,6 +68,7 @@ func open(ctx context.Context, cfg Config, e downloader, f source, inspect func(
 		db: db, engine: e, feed: f, inspect: inspect,
 		ctx: ctx, cancel: cancel,
 		active: make(map[int64]context.CancelFunc), slots: make(chan struct{}, 4),
+		organizeWake: make(chan struct{}, 1),
 	}
 	if err = s.restore(ctx); err == nil {
 		err = s.schedule(true)
@@ -73,6 +76,9 @@ func open(ctx context.Context, cfg Config, e downloader, f source, inspect func(
 	if err != nil {
 		s.Close()
 		return nil, err
+	}
+	if media, ok := e.(organizer); ok {
+		s.wg.Go(func() { s.libraryWorker(media, cfg.LibraryDir) })
 	}
 	s.wg.Go(func() {
 		ticker := time.NewTicker(cfg.Interval)
