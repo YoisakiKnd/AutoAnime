@@ -27,6 +27,9 @@ func (a *App) searchMikan() {
 		a.fail(errors.New("请输入番剧名称或关键词"))
 		return
 	}
+	if a.page != discover {
+		a.navigate(discover)
+	}
 	var result model.MikanSearch
 	a.run("正在搜索蜜柑计划", func(ctx context.Context) error {
 		var err error
@@ -69,71 +72,110 @@ func (a *App) chooseMikan(show model.MikanOption, group model.MikanOption) {
 	a.navigate(create)
 }
 
-func (a *App) mikanPage(c *ui.Context, narrow bool) {
-	m := &a.mikan
+func (a *App) searchBar(c *ui.Context) {
+	p, m := colors(c), &a.mikan
 	locked := a.busy != "" || a.api == nil
-	if a.page != calendar {
-		card(c).Padding(16).Gap(10).Children(func() {
-			ui.Row(c).Gap(8).Children(func() {
-				ui.TextInput(c.Key("query"), &m.query).Placeholder("输入番名或关键词").Label("番剧搜索词").Height(40).PaddingX(10).Grow(1).ReadOnly(locked).OnSubmit(a.searchMikan)
-				button(c, "搜索", searchIcon, true).Height(40).Disabled(locked).OnClick(a.searchMikan)
-			})
-			if m.searched != "" && m.searched != m.query {
-				*m = mikanView{query: m.query}
-				a.notice = ""
-				a.index = 0
-			}
-			label(c, "选择番剧或字幕组后，可在新建订阅里预览和筛选，不会立即下载。").LineHeight(1.5)
-		})
-		if m.result.KeywordURL == "" {
-			return
-		}
+	ui.Row(c).Gap(7).Children(func() {
+		ui.TextInput(c.Key("query"), &m.query).Placeholder("在蜜柑搜索番剧…").Label("番剧搜索词").Height(38).PaddingX(12).Radius(11).Background(p.well).Border(1, p.line).Grow(1).FontSize(14).ReadOnly(locked).OnSubmit(a.searchMikan)
+		button(c, "搜索", searchIcon, false).Background(p.tint).TextColor(p.accent).Border(0, p.tint).Height(38).PaddingX(11).Disabled(locked).OnClick(a.searchMikan)
+	})
+	if m.searched != "" && m.searched != m.query && a.page == discover {
+		*m = mikanView{query: m.query}
+		a.notice = ""
+		a.index = 0
+	}
+}
+
+func (a *App) mikanPage(c *ui.Context, mobile bool) {
+	p := colors(c)
+	m := &a.mikan
+	l := viewport(c)
+	locked := a.busy != "" || a.api == nil
+	if a.page != calendar && mobile {
+		a.searchBar(c)
 	}
 	if m.show.ID != 0 {
-		ui.Row(c).Gap(8).Children(func() {
-			symbol(c, "返回番剧列表", backIcon).Disabled(locked).OnClick(func() { m.show = model.MikanOption{}; a.index = 0 })
-			ui.Text(c, m.show.Name).Grow(1).FontSize(17).FontWeight(650).MaxLines(2).Tooltip(m.show.Name)
-			button(c, "全部字幕组", nil, false).Disabled(locked).OnClick(func() { a.chooseMikan(m.show, model.MikanOption{}) })
+		show := m.show
+		card(c).Padding(16).Gap(12).Children(func() {
+			ui.Row(c).Gap(10).Children(func() {
+				symbol(c, "返回番剧列表", backIcon).Background(p.well).Disabled(locked).OnClick(func() { m.show = model.MikanOption{}; a.index = 0; a.notice = "" })
+				heading(c, "选择字幕组", nil)
+				ui.Spacer(c)
+				button(c, "全部字幕组", nil, true).PaddingX(10).Disabled(locked).OnClick(func() { a.chooseMikan(show, model.MikanOption{}) })
+			})
+			ui.Row(c).Gap(14).Children(func() {
+				a.poster(c, show.Cover, show.Name, 66, 92)
+				ui.Column(c).Grow(1).Gap(7).Children(func() {
+					ui.Text(c, show.Name).FontSize(17).FontWeight(690).MaxLines(3).Tooltip(show.Name)
+					label(c, "选择后可预览集数和版本，保存前不会下载。").LineHeight(1.5)
+				})
+			})
 		})
 		if !locked && len(m.groups) == 0 {
-			label(c, "暂未找到可单选的字幕组，仍可选择全部字幕组。")
+			label(c, "暂时无法列出字幕组，可以选择全部字幕组后按标题筛选。").LineHeight(1.5)
 		}
-		for _, group := range chunk(m.groups, &a.index) {
-			card(c.Key(group.ID)).Row().Padding(12, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, group.Name).Grow(1).MaxLines(3).Tooltip(group.Name)
-				button(c, "选用", nil, true).Disabled(locked).OnClick(func() { a.chooseMikan(m.show, group) })
-			})
+		if len(m.groups) > 0 {
+			label(c, fmt.Sprintf("可选字幕组 · %d", len(m.groups))).FontWeight(600)
 		}
+		subscribed := map[string]bool{}
+		for _, s := range a.state.Subscriptions {
+			subscribed[s.URL] = true
+		}
+		ui.Grid(c).Columns(max(1, min(3, int(l.width/322)))).Gap(11).Children(func() {
+			for _, group := range chunk(m.groups, &a.index) {
+				card(c.Key(group.ID)).Row().AlignItems(ui.Center).Padding(13).Gap(9).Children(func() {
+					ui.Icon(c, feed).FontSize(18).TextColor(p.accent)
+					ui.Text(c, group.Name).Grow(1).FontWeight(600).MaxLines(3).Tooltip(group.Name)
+					if subscribed[group.URL] {
+						badge(c, "已订阅", p.green, p.mint)
+					}
+					button(c, "选用", nil, false).TextColor(p.accent).PaddingX(11).Height(33).Disabled(locked).OnClick(func() { a.chooseMikan(show, group) })
+				})
+			}
+		})
 		pager(c, &a.index, len(m.groups))
 		return
 	}
-	ui.Row(c).Gap(6).Children(func() {
-		ui.Text(c, fmt.Sprintf("相关番剧 · %d", len(m.result.Shows))).Grow(1).FontSize(16).FontWeight(650)
-		button(c, "按关键词订阅", nil, false).Disabled(locked).OnClick(func() {
+	if m.result.KeywordURL == "" {
+		card(c).Padding(28, 18).Gap(12).Center().Children(func() {
+			ui.Image(c, television).Size(185, 111)
+			ui.Text(c, "输入番名，找到想追的那一季").FontSize(17).FontWeight(650).TextAlign(ui.Center)
+			label(c, "在上方搜索番名，选择字幕组后再筛选清晰度和字幕。也可以用关键词追踪多部番剧。").MaxWidth(400).TextAlign(ui.Center).LineHeight(1.6)
+			button(c, "浏览新番日历", calendarIcon, false).Disabled(locked).OnClick(func() { a.openTab(calendar) })
+		})
+		return
+	}
+	ui.Row(c).Gap(7).Children(func() {
+		ui.Text(c, fmt.Sprintf("相关番剧 · %d", len(m.result.Shows))).Grow(1).FontSize(16).FontWeight(660)
+		button(c, "按关键词订阅", feed, false).Disabled(locked).OnClick(func() {
 			a.chooseMikan(model.MikanOption{Name: m.searched, URL: m.result.KeywordURL}, model.MikanOption{})
 		})
 	})
 	if len(m.result.Shows) == 0 {
 		label(c, "未找到对应番剧，试试更短的番名，或按关键词订阅发布内容。").LineHeight(1.6)
+		return
 	}
-	for _, show := range chunk(m.result.Shows, &a.index) {
-		row := card(c.Key(show.ID)).Padding(16).Gap(12)
-		if !narrow {
-			row.Row().AlignItems(ui.Center)
-		}
-		row.Children(func() {
-			if !narrow && show.Cover != "" {
-				a.poster(c, show.Cover, 54, 76)
-			}
-			title := ui.Text(c, show.Name).FontSize(16).FontWeight(600).MaxLines(3).Tooltip(show.Name)
-			if !narrow {
-				title.Grow(1)
-			}
-			ui.Row(c).Gap(8).Children(func() {
-				button(c, "选字幕组", nil, false).Disabled(locked).OnClick(func() { a.loadMikanGroups(show) })
-				button(c, "全部字幕组", nil, true).Disabled(locked).OnClick(func() { a.chooseMikan(show, model.MikanOption{}) })
+	followed := a.followed()
+	ui.Grid(c).Columns(max(1, min(3, int(l.width/384)))).Gap(14).Children(func() {
+		for _, show := range chunk(m.result.Shows, &a.index) {
+			card(c.Key(show.ID)).Padding(13).Row().Gap(13).AlignItems(ui.Center).Children(func() {
+				width := float32(93)
+				if l.width < 390 {
+					width = 63
+				}
+				a.poster(c, show.Cover, show.Name, width, width*1.4)
+				ui.Column(c).Grow(1).Gap(10).Children(func() {
+					ui.Text(c, show.Name).FontSize(16).FontWeight(660).MaxLines(3).Tooltip(show.Name)
+					if followed[show.Cover] {
+						ui.Row(c).Children(func() { badge(c, "已订阅", p.green, p.mint) })
+					}
+					ui.Row(c).Gap(6).Children(func() {
+						button(c, "选字幕组", nil, true).PaddingX(9).Disabled(locked).OnClick(func() { a.loadMikanGroups(show) })
+						button(c, "全部字幕组", nil, false).PaddingX(8).Disabled(locked).OnClick(func() { a.chooseMikan(show, model.MikanOption{}) })
+					})
+				})
 			})
-		})
-	}
+		}
+	})
 	pager(c, &a.index, len(m.result.Shows))
 }

@@ -98,7 +98,11 @@ func preference(c *ui.Context, title string, choices []string, value *string, lo
 			if name == "" {
 				name = "不限"
 			}
-			button(c, name, nil, choice == *value).PaddingX(2).Height(32).Disabled(locked).OnClick(func() { *value = choice })
+			b := button(c, name, nil, false).PaddingX(2).Height(34).Disabled(locked).OnClick(func() { *value = choice })
+			if choice == *value {
+				p := colors(c)
+				b.TextColor(p.accent).Background(p.tint).Border(1, p.accent)
+			}
 		}
 	})
 }
@@ -107,13 +111,13 @@ func (a *App) ruleEditor(c *ui.Context, locked bool) {
 	r, f := &a.draft.Rule, &a.options
 	preference(c, "分辨率", []string{"", "720p", "1080p", "2160p"}, &r.Quality, locked)
 	preference(c, "字幕版本", []string{"", "简", "繁", "简繁"}, &r.Subtitle, locked)
-	ui.Divider(c).MarginY(4)
+	ui.Divider(c).MarginY(5)
 	ui.Checkbox(c, &f.smart, "单番追踪 · 同集只下一个版本").Disabled(locked)
 	if !f.smart {
 		label(c, "普通 RSS 适合多番、合集和特典，仅按 GUID 和种子去重。").LineHeight(1.5)
 		return
 	}
-	label(c, "只接收能识别集号的单集。多版本默认取源中第一条，也可在预览中指定。").LineHeight(1.5)
+	label(c, "忽略合集和未识别的集号。同集默认选首条，可在预览里改选。").LineHeight(1.5)
 	n := 4
 	if w, _ := c.Size(); w < 440 {
 		n = 2
@@ -126,11 +130,11 @@ func (a *App) ruleEditor(c *ui.Context, locked bool) {
 			ui.Column(c).Gap(5).Children(func() { field(c, item.name, item.hint, item.v, locked) })
 		}
 	})
-	label(c, "先偏移再筛选，如 -28 将第 29 集转为第 1 集。").LineHeight(1.5)
+	label(c, "先偏移再筛选。例：-28 代表将第 29 集记为 E01。").LineHeight(1.5)
 	ui.Checkbox(c, &f.library, "下载后复制到媒体库").Disabled(locked)
 	if f.library {
 		field(c, "媒体库番名", "不含季号和字幕组", &f.series, locked)
-		label(c, "整理为 番名 / Season 01 / 番名 - S01E01，保留原件，额外占一份空间。").TextColor(amber).LineHeight(1.5)
+		label(c, "整理为 番名 / Season 01 / 番名 - S01E01，保留原件，额外占一份空间。").TextColor(colors(c).amber).LineHeight(1.5)
 	}
 }
 
@@ -197,9 +201,9 @@ func (a *App) episodePicker(c *ui.Context, locked bool) []model.Item {
 			b := button(c, name, nil, a.episodeFilter == n).PaddingX(2).Height(30).Disabled(locked)
 			if a.episodeFilter != n {
 				if chosen[n] {
-					b.Background(ice).TextColor(blue)
+					b.Background(colors(c).tint).TextColor(colors(c).accent)
 				} else if taken[n] {
-					b.Background(mint).TextColor(green)
+					b.Background(colors(c).mint).TextColor(colors(c).green)
 				}
 			}
 			b.OnClick(func() { a.episodeFilter, a.previewPage = n, 0 })
@@ -213,17 +217,17 @@ func (a *App) releaseRow(c *ui.Context, it model.Item, locked bool) {
 	ui.Divider(c)
 	ui.Row(c).Gap(5).Children(func() {
 		if it.Episode > 0 {
-			badge(c, fmt.Sprintf("E%02d", it.Episode), blue, ice)
+			badge(c, fmt.Sprintf("E%02d", it.Episode), colors(c).accent, colors(c).tint)
 		}
 		if it.Quality != "" {
-			badge(c, it.Quality, muted, canvas)
+			badge(c, it.Quality, colors(c).muted, colors(c).canvas)
 		}
 		if it.Subtitle != "" {
-			badge(c, it.Subtitle, green, mint)
+			badge(c, it.Subtitle, colors(c).green, colors(c).mint)
 		}
 		ui.Spacer(c)
 		if it.Taken {
-			badge(c, "已收录", muted, canvas)
+			badge(c, "已收录", colors(c).muted, colors(c).canvas)
 		} else if it.Key != "" {
 			title := "选这条"
 			if a.selected[it.Key] {

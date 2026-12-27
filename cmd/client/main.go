@@ -15,7 +15,7 @@ func main() {
 		app := ui.New()
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: "AutoAnime · 追番工作台", Width: 1120, Height: 780, MinWidth: 340, MinHeight: 440,
-			BackgroundColor: "#f5f7fc", Content: myui.View(app.View),
+			BackgroundColor: "#f5f6fb", Content: myui.View(app.View),
 		})
 		win.OnClosed(app.Close)
 		app.Start(win.Update)

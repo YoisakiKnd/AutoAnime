@@ -23,6 +23,7 @@ const (
 	connection
 	discover
 	calendar
+	home
 )
 
 type App struct {
@@ -41,6 +42,13 @@ type App struct {
 	page, previous             page
 	index                      int
 	filter                     int
+	dark                       bool
+	collection                 collectionView
+	detailID                   int64
+	shelfPage                  int
+	weekLoading                bool
+	weekError                  string
+	advanced                   bool
 	draft                      model.Subscription
 	mikan                      mikanView
 	week                       []model.MikanOption
@@ -65,7 +73,7 @@ type App struct {
 
 func New() *App {
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &App{ctx: ctx, cancel: cancel, web: runtime.GOOS == "js"}
+	a := &App{ctx: ctx, cancel: cancel, web: runtime.GOOS == "js", page: home, dark: readDark()}
 	if a.web {
 		a.api = client.SameOrigin()
 	} else {
@@ -112,6 +120,7 @@ func (a *App) refresh() {
 				return
 			}
 			a.state, a.lastUpdate, a.offline = state, time.Now(), ""
+			a.offerCalendar()
 		})
 	}()
 }
@@ -134,7 +143,7 @@ func (a *App) tick(c *ui.Context) {
 }
 
 func (a *App) navigate(to page) {
-	if (to == create || to == connection) && (a.page == downloads || a.page == subscriptions || a.page == discover || a.page == calendar) {
+	if (to == create || to == connection) && a.page != create && a.page != connection {
 		a.previous = a.page
 	}
 	if to == connection {
@@ -152,8 +161,10 @@ func (a *App) navigate(to page) {
 	if to == create {
 		a.backfill = false
 		a.options = fieldsFor(a.draft)
+		a.advanced = !a.options.smart || a.draft.Include != "" || a.draft.Exclude != ""
 		a.clearPreview()
 	}
+	a.detailID = 0
 	a.page = to
 	a.index = 0
 	a.notice = ""
@@ -208,9 +219,12 @@ func (a *App) connect() {
 		a.draft, a.preview, a.previewed, a.backfill = model.Subscription{}, nil, false, false
 		a.mikan = mikanView{}
 		a.week = nil
+		a.weekLoading, a.weekError = false, ""
+		a.collection = collectionView{}
+		a.shelfPage = 0
 		a.posters = posterCache{}
 		a.filter = 0
-		a.navigate(downloads)
+		a.navigate(home)
 		a.changed("已连接到 NAS")
 	})
 }
@@ -246,6 +260,7 @@ func (a *App) submit(preview bool) {
 	}
 	a.run("正在保存订阅", func(ctx context.Context) error { return api.Save(ctx, req) }, func() {
 		a.backfill = false
+		a.collection.query, a.collection.filter = "", 0
 		a.navigate(subscriptions)
 		if len(req.Selected) > 0 || backfill {
 			if sub.ID != 0 && !sub.Enabled {

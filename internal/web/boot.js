@@ -1,4 +1,7 @@
 async function launch() {
+  try {
+    document.documentElement.classList.toggle("dark", localStorage.getItem("autoanime.appearance") === "dark");
+  } catch { /* storage may be disabled */ }
   const go = new Go();
   const response = await fetch("app.wasm");
   if (!response.ok) throw new Error("app.wasm: HTTP " + response.status);

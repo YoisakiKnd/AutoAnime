@@ -20,6 +20,8 @@ func TestMikanToEditor(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/state":
 			json.NewEncoder(w).Encode(model.State{})
+		case "/api/mikan/calendar":
+			json.NewEncoder(w).Encode([]model.MikanOption{})
 		case "/api/mikan/search":
 			if r.URL.Query().Get("q") != "星海" {
 				t.Errorf("query: %q", r.URL.RawQuery)
@@ -52,6 +54,7 @@ func TestMikanToEditor(t *testing.T) {
 			}
 		}
 		wait()
+		wait() // independent first-run schedule
 		click(t, tt, "蜜柑搜索")
 		input, ok := tt.Find("番剧搜索词")
 		if !ok {

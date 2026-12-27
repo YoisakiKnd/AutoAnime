@@ -26,6 +26,8 @@ func TestCreateFromEmptyDashboard(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/state":
 			fmt.Fprint(w, `{"tasks":[],"subscriptions":[]}`)
+		case "/api/mikan/calendar":
+			fmt.Fprintf(w, `[{"day":%d,"id":7,"name":"星海新篇"}]`, todayIndex())
 		case "/api/preview":
 			fmt.Fprint(w, `[{"title":"第 1 集"}]`)
 		case "/api/subscriptions":
@@ -62,6 +64,10 @@ func TestCreateFromEmptyDashboard(t *testing.T) {
 		}
 	}
 	wait()
+	wait() // The first-run home loads the public schedule independently.
+	if !tt.HasText("星海新篇") || len(created) != 0 {
+		t.Fatal(tt.Texts())
+	}
 	click(t, tt, "添加第一个订阅")
 	if a.backfill || a.page != create {
 		t.Fatal("expected an empty opt-in form")
