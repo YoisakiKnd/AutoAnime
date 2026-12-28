@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"autoanime/internal/model"
 )
@@ -47,13 +49,46 @@ func CompileFilter(sub model.Subscription) (func(string) bool, error) {
 // Match local XML names, so prefixed elements and the torrent extension
 // used alongside ordinary RSS elements need no namespace-specific handling.
 type rssItem struct {
-	Title      string   `xml:"title"`
-	GUID       string   `xml:"guid"`
-	Links      []string `xml:"link"`
+	Title   string   `xml:"title"`
+	GUID    string   `xml:"guid"`
+	Links   []string `xml:"link"`
+	PubDate string   `xml:"pubDate"`
+	Torrent struct {
+		Length  string `xml:"contentLength"`
+		PubDate string `xml:"pubDate"`
+	} `xml:"torrent"`
 	Enclosures []struct {
-		URL  string `xml:"url,attr"`
-		Type string `xml:"type,attr"`
+		Length string `xml:"length,attr"`
+		URL    string `xml:"url,attr"`
+		Type   string `xml:"type,attr"`
 	} `xml:"enclosure"`
+}
+
+func (c *Client) releaseMetadata(entry rssItem, base, chosen *url.URL) (int64, string) {
+	length := entry.Torrent.Length
+	for _, enc := range entry.Enclosures {
+		if enc.Length != "" {
+			if u := c.resolve(base, enc.URL); u != nil && u.String() == chosen.String() {
+				length = enc.Length
+				break
+			}
+		}
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(length), 10, 64)
+	if err != nil || size < 0 || size > 1<<40 {
+		size = 0
+	}
+	for _, raw := range []string{entry.Torrent.PubDate, entry.PubDate} {
+		if raw == "" || len(raw) > 80 {
+			continue
+		}
+		for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05", time.RFC1123Z, time.RFC1123} {
+			if date, err := time.Parse(layout, strings.TrimSpace(raw)); err == nil {
+				return size, date.Format("2006-01-02 15:04")
+			}
+		}
+	}
+	return size, ""
 }
 
 func (c *Client) resolve(base *url.URL, raw string) *url.URL {
@@ -183,7 +218,8 @@ func (c *Client) parse(data []byte, base *url.URL) ([]model.Item, error) {
 					continue
 				}
 				seenGUID[guid], seenURL[key] = true, true
-				items = append(items, model.Item{GUID: guid, Title: title, URL: u.String()})
+				size, published := c.releaseMetadata(entry, base, u)
+				items = append(items, model.Item{GUID: guid, Title: title, URL: u.String(), Size: size, Published: published})
 			default:
 				if dec.Skip() != nil {
 					return nil, errRSS

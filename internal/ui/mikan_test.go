@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +30,18 @@ func TestMikanToEditor(t *testing.T) {
 			json.NewEncoder(w).Encode(model.MikanSearch{KeywordURL: keywordURL, Shows: []model.MikanOption{{ID: 123, Name: "星海 第二季", URL: showURL}}})
 		case "/api/mikan/groups/123":
 			json.NewEncoder(w).Encode([]model.MikanOption{{ID: 4, Name: "青空", URL: groupURL}})
+		case "/api/preview":
+			var sub model.Subscription
+			if json.NewDecoder(r.Body).Decode(&sub) != nil || sub.URL != groupURL && sub.URL != showURL || r.URL.Query().Get("all") != "1" {
+				t.Errorf("preview %+v %s", sub, r.URL)
+			}
+			json.NewEncoder(w).Encode([]model.Item{{Title: "青空 第 2 话 简体内嵌", Episode: 2, SubtitleType: "内嵌", Key: "x", Size: 2048}, {Title: "青空 第 2 话 简繁内封", Episode: 2, SubtitleType: "内封", Key: "y"}})
+		case "/api/preview/files":
+			var req model.FileRequest
+			if json.NewDecoder(r.Body).Decode(&req) != nil || req.URL != groupURL || req.Key != "x" {
+				t.Errorf("files %+v", req)
+			}
+			json.NewEncoder(w).Encode([]model.TorrentFile{{Name: "星海/02.mp4", Size: 2048}})
 		default:
 			t.Errorf("unexpected request before confirmation: %s", r.URL.Path)
 			w.WriteHeader(400)
@@ -73,13 +86,32 @@ func TestMikanToEditor(t *testing.T) {
 			t.Fatal(tt.Texts())
 		}
 		a.previewed, a.backfill = true, true
-		click(t, tt, "选用")
+		click(t, tt, "查看发布")
 		if a.page != create || a.draft.URL != groupURL || !strings.Contains(a.draft.Name, "青空") || a.previewed || a.backfill {
 			t.Fatal(a.draft, tt.Texts())
+		}
+		wait()
+		if !tt.HasText("青空 第 2 话 简繁内封") || a.backfill {
+			t.Fatal(tt.Texts())
+		}
+		click(t, tt, "内嵌")
+		tt.Frame()
+		if len(a.preview) != 1 || !tt.HasText("匹配 1") || tt.HasText("青空 第 2 话 简繁内封") {
+			t.Fatal(tt.Texts())
+		}
+		click(t, tt, "查看文件")
+		wait()
+		if !tt.HasText("星海/02.mp4") || a.backfill || len(a.selected) != 0 {
+			t.Fatal(tt.Texts())
+		}
+		click(t, tt, "已过滤 1")
+		if !tt.HasText("青空 第 2 话 简繁内封") || slices.Contains(tt.Texts(), "选这条") {
+			t.Fatal(tt.Texts())
 		}
 		click(t, tt, "返回")
 		click(t, tt, "返回番剧列表")
 		click(t, tt, "全部字幕组")
+		wait()
 		if a.draft.URL != showURL || a.draft.Name != "星海 第二季" {
 			t.Fatal(a.draft)
 		}

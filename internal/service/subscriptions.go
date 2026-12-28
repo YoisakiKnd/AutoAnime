@@ -8,17 +8,22 @@ import (
 	"strings"
 	"time"
 
+	"autoanime/internal/engine"
 	"autoanime/internal/feed"
 	"autoanime/internal/model"
 )
 
 func (s *Service) Preview(ctx context.Context, sub model.Subscription) ([]model.Item, error) {
+	return s.Releases(ctx, sub, false)
+}
+
+func (s *Service) Releases(ctx context.Context, sub model.Subscription, all bool) ([]model.Item, error) {
 	ctx, done, err := s.enter(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
-	items, err := s.matches(ctx, sub)
+	items, err := s.snapshot(ctx, sub, all)
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +38,37 @@ func (s *Service) Preview(ctx context.Context, sub model.Subscription) ([]model.
 	return items, nil
 }
 
+func (s *Service) Files(ctx context.Context, req model.FileRequest) ([]model.TorrentFile, error) {
+	ctx, done, err := s.enter(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if len(req.Key) != 32 {
+		return nil, errSelection
+	}
+	items, err := s.matches(ctx, model.Subscription{URL: req.URL})
+	if err != nil {
+		return nil, err
+	}
+	for _, it := range items {
+		if it.Key != req.Key {
+			continue
+		}
+		data, err := s.feed.Torrent(ctx, it.URL)
+		if err != nil {
+			return nil, err
+		}
+		return engine.Files(data)
+	}
+	return nil, errors.New("这条发布已变化，请刷新预览")
+}
+
 func (s *Service) matches(ctx context.Context, sub model.Subscription) ([]model.Item, error) {
+	return s.snapshot(ctx, sub, false)
+}
+
+func (s *Service) snapshot(ctx context.Context, sub model.Subscription, all bool) ([]model.Item, error) {
 	sub.URL = strings.TrimSpace(sub.URL)
 	if sub.URL == "" || len(sub.URL) > 8192 {
 		return nil, errors.New("请填写有效的订阅地址（最多 8192 字节）")
@@ -58,7 +93,11 @@ func (s *Service) matches(ctx context.Context, sub model.Subscription) ([]model.
 		if ctx.Err() != nil {
 			return nil, storageError(ctx.Err())
 		}
-		if filter(item.Title) && feed.Select(&item, sub.Rule) {
+		item.Excluded = !filter(item.Title)
+		if item.Excluded && !all {
+			continue
+		}
+		if feed.Select(&item, sub.Rule) || all {
 			matched = append(matched, item)
 		}
 	}

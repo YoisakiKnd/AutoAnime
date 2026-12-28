@@ -16,14 +16,15 @@ type Subscription struct {
 // A nonzero season opts a single-show feed into episode matching. Zero
 // preserves generic RSS behaviour, including existing subscriptions.
 type Rule struct {
-	Season   int    `json:"season"`
-	Offset   int    `json:"offset"`
-	From     int    `json:"from"`
-	To       int    `json:"to"`
-	Quality  string `json:"quality"`
-	Subtitle string `json:"subtitle"`
-	Series   string `json:"series"` // nonempty: export completed video to this series
-	Cover    string `json:"cover,omitempty"`
+	Season       int    `json:"season"`
+	Offset       int    `json:"offset"`
+	From         int    `json:"from"`
+	To           int    `json:"to"`
+	Quality      string `json:"quality"`
+	Subtitle     string `json:"subtitle"`
+	SubtitleType string `json:"subtitle_type,omitempty"`
+	Series       string `json:"series"` // nonempty: export completed video to this series
+	Cover        string `json:"cover,omitempty"`
 }
 
 // MikanOption identifies a series or a subtitle group and its public RSS feed.
@@ -41,14 +42,29 @@ type MikanSearch struct {
 }
 
 type Item struct {
-	GUID     string `json:"guid"`
-	Title    string `json:"title"`
-	URL      string `json:"url"`
-	Key      string `json:"key,omitempty"`
-	Episode  int    `json:"episode,omitempty"`
-	Quality  string `json:"quality,omitempty"`
-	Subtitle string `json:"subtitle,omitempty"`
-	Taken    bool   `json:"taken,omitempty"`
+	GUID             string `json:"guid"`
+	Title            string `json:"title"`
+	URL              string `json:"url"`
+	Key              string `json:"key,omitempty"`
+	Episode          int    `json:"episode,omitempty"`
+	Quality          string `json:"quality,omitempty"`
+	Subtitle         string `json:"subtitle,omitempty"`
+	LanguageConflict bool   `json:"language_conflict,omitempty"`
+	SubtitleType     string `json:"subtitle_type,omitempty"`
+	Size             int64  `json:"size,omitempty"`
+	Published        string `json:"published,omitempty"`
+	Excluded         bool   `json:"excluded,omitempty"` // include/exclude regexes, before version filters
+	Taken            bool   `json:"taken,omitempty"`
+}
+
+type FileRequest struct {
+	URL string `json:"url"` // feed, never a client-supplied torrent URL
+	Key string `json:"key"`
+}
+
+type TorrentFile struct {
+	Name string `json:"name"`
+	Size int64  `json:"size"`
 }
 
 type SaveRequest struct {
@@ -76,6 +92,8 @@ type Task struct {
 type State struct {
 	Subscriptions []Subscription `json:"subscriptions"`
 	Tasks         []Task         `json:"tasks"`
+	Settings      Settings       `json:"settings"`
+	Runtime       Runtime        `json:"runtime"`
 }
 
 type Progress struct {

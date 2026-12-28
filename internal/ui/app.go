@@ -43,6 +43,7 @@ type App struct {
 	index                      int
 	filter                     int
 	dark                       bool
+	config                     settingsForm
 	collection                 collectionView
 	detailID                   int64
 	shelfPage                  int
@@ -58,6 +59,8 @@ type App struct {
 	selected                   map[string]bool
 	backfill                   bool
 	preview                    []model.Item
+	review                     releaseReview
+	confirmBatch               bool
 	previewed                  bool
 	showPreview                bool
 	previewPage                int
@@ -119,6 +122,9 @@ func (a *App) refresh() {
 				a.offline = err.Error()
 				return
 			}
+			if a.page == connection && a.lastUpdate.IsZero() {
+				a.config = newSettingsForm(state.Settings)
+			}
 			a.state, a.lastUpdate, a.offline = state, time.Now(), ""
 			a.offerCalendar()
 		})
@@ -147,6 +153,7 @@ func (a *App) navigate(to page) {
 		a.previous = a.page
 	}
 	if to == connection {
+		a.config = newSettingsForm(a.state.Settings)
 		a.serverInput = a.address
 		a.password = ""
 	}
@@ -159,7 +166,9 @@ func (a *App) navigate(to page) {
 		a.clearPreview()
 	}
 	if to == create {
-		a.backfill = false
+		if a.draft.ID == 0 {
+			a.state.Settings.Apply(&a.draft)
+		}
 		a.options = fieldsFor(a.draft)
 		a.advanced = !a.options.smart || a.draft.Include != "" || a.draft.Exclude != ""
 		a.clearPreview()
@@ -230,6 +239,10 @@ func (a *App) connect() {
 }
 
 func (a *App) submit(preview bool) {
+	if a.api == nil || a.busy != "" {
+		return
+	}
+	a.checkSnapshot()
 	api, sub, backfill := a.api, a.draft, a.backfill
 	if err := a.options.apply(&sub.Rule); err != nil {
 		a.fail(err)
@@ -245,18 +258,25 @@ func (a *App) submit(preview bool) {
 		var items []model.Item
 		a.run("正在预览", func(ctx context.Context) error {
 			var err error
-			items, err = api.Preview(ctx, sub)
+			items, err = api.Releases(ctx, sub)
 			return err
 		}, func() {
-			a.preview, a.previewed, a.previewPage = items, true, 0
-			a.previewDraft, a.previewOptions = a.draft, a.options
+			a.review.all, a.previewed = items, true
+			a.refine()
 			a.showPreview = true
 		})
 		return
 	}
-	req := model.SaveRequest{Subscription: sub, Backfill: backfill}
-	for key := range a.selected {
-		req.Selected = append(req.Selected, key)
+	if !a.previewed {
+		a.fail(errors.New("请先预览匹配结果"))
+		return
+	}
+	// Never send an open-ended backfill: a refreshed feed may include releases
+	// the user did not see. The server validates these exact keys again.
+	req := model.SaveRequest{Subscription: sub, Selected: a.selectionKeys()}
+	if len(req.Selected) > 512 || backfill && len(req.Selected) == 0 {
+		a.fail(errors.New("请选 1–512 条发布进行补番"))
+		return
 	}
 	a.run("正在保存订阅", func(ctx context.Context) error { return api.Save(ctx, req) }, func() {
 		a.backfill = false

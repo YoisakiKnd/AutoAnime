@@ -53,7 +53,7 @@ func run(ctx context.Context, cfg options) (err error) {
 		return fmt.Errorf("启动下载引擎失败：%w", err)
 	}
 	defer func() { err = errors.Join(err, e.Close()) }()
-	svc, err := service.Open(ctx, service.Config{DataDir: cfg.data, LibraryDir: cfg.library, Interval: cfg.interval}, e, feed.New(cfg.allowPrivate))
+	svc, err := service.Open(ctx, service.Config{DataDir: cfg.data, DownloadDir: cfg.downloads, LibraryDir: cfg.library, Interval: cfg.interval}, e, feed.New(cfg.allowPrivate))
 	if err != nil {
 		return fmt.Errorf("打开追番服务失败：%w", err)
 	}

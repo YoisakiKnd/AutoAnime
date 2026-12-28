@@ -36,7 +36,11 @@ type testEngine struct {
 	status map[string]string
 	fail   bool
 	adds   int
+	limit  int
 }
+
+func (e *testEngine) Limit() int     { return max(1, e.limit) }
+func (e *testEngine) SetLimit(n int) { e.limit = n }
 
 func (e *testEngine) Add(data []byte, paused bool) error {
 	e.mu.Lock()

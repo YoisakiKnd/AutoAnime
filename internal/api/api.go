@@ -24,7 +24,9 @@ import (
 // Service returns user-facing, sanitized errors for commands and previews.
 type Service interface {
 	State(context.Context) (model.State, error)
-	Preview(context.Context, model.Subscription) ([]model.Item, error)
+	Releases(context.Context, model.Subscription, bool) ([]model.Item, error)
+	Files(context.Context, model.FileRequest) ([]model.TorrentFile, error)
+	SaveSettings(context.Context, model.Settings) error
 	Save(context.Context, int64, model.SaveRequest) (model.Subscription, error)
 	Subscription(context.Context, int64, string) error
 	Task(context.Context, string, string) error
@@ -62,11 +64,13 @@ func (s server) handler(password string) http.Handler {
 		})
 	}
 	route("state", "GET", s.state)
+	route("settings", "POST", s.settings)
 	route("mikan/search", "GET", s.searchMikan)
 	route("mikan/calendar", "GET", s.calendar)
 	route("mikan/cover", "GET", s.cover)
 	route("mikan/groups/{id}", "GET", s.mikanGroups)
 	route("preview", "POST", s.preview)
+	route("preview/files", "POST", s.files)
 	route("subscriptions", "POST", s.create)
 	route("subscriptions/{id}/{action}", "POST", s.subscription)
 	route("subscriptions/{id}", "DELETE", s.subscription)
@@ -179,12 +183,31 @@ func (s server) mikanGroups(w http.ResponseWriter, r *http.Request) {
 	respond(w, 200, groups)
 }
 
+func (s server) settings(w http.ResponseWriter, r *http.Request) {
+	if v := readJSON[model.Settings](w, r); v != nil {
+		finish(w, s.svc.SaveSettings(r.Context(), *v))
+	}
+}
+
+func (s server) files(w http.ResponseWriter, r *http.Request) {
+	req := readJSON[model.FileRequest](w, r)
+	if req == nil {
+		return
+	}
+	files, err := s.svc.Files(r.Context(), *req)
+	if err != nil {
+		problem(w, 400, err.Error())
+		return
+	}
+	respond(w, 200, files)
+}
+
 func (s server) preview(w http.ResponseWriter, r *http.Request) {
 	sub := readJSON[model.Subscription](w, r)
 	if sub == nil {
 		return
 	}
-	items, err := s.svc.Preview(r.Context(), *sub)
+	items, err := s.svc.Releases(r.Context(), *sub, r.URL.Query().Get("all") == "1")
 	if err != nil {
 		problem(w, 400, err.Error())
 		return

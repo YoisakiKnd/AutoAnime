@@ -95,6 +95,13 @@ func (a *App) View(c *ui.Context) {
 	if a.detailID != 0 {
 		a.details(c)
 	}
+	if a.confirmBatch {
+		if ui.AlertDialogWith(c, &a.confirmBatch, "确认补番？", a.batchMessage(), ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认补番", Destructive: true}) == 1 {
+			a.submit(false)
+		} else if !a.confirmBatch {
+			a.backfill = false
+		}
+	}
 	if ui.AlertDialogWith(c, &a.confirm, "删除订阅？", "将停止追踪「"+a.removing.Name+"」，已有下载和文件会保留。", ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认删除", Destructive: true}) == 1 {
 		a.detailID = 0
 		a.subscription(a.removing.ID, "delete")
@@ -150,8 +157,8 @@ func (a *App) topbar(c *ui.Context, l layout) {
 			dot(c, col)
 			label(c, s).FontSize(12).MarginRight(4)
 		}
-		if !a.web && l.mobile {
-			symbol(c, "连接设置", tune).Disabled(locked).OnClick(func() { a.navigate(connection) })
+		if l.mobile {
+			symbol(c, "系统设置", tune).Disabled(locked).OnClick(func() { a.navigate(connection) })
 		}
 		if !l.mobile || w >= 370 || a.web {
 			name, icon := "深色模式", moonIcon
@@ -232,9 +239,15 @@ func (a *App) navigation(c *ui.Context, mobile bool) {
 			return
 		}
 		ui.Spacer(c)
-		if !a.web {
-			symbol(c, "连接设置", tune).AlignSelf(ui.Center).Disabled(a.busy != "" || a.page == connection).OnClick(func() { a.navigate(connection) })
+		b := ui.ButtonBase(c).Label("系统设置").Height(52).Radius(12).Column().Gap(4).TextColor(p.muted).Cursor(ui.CursorPointer).Disabled(a.busy != "").OnClick(func() {
+			if a.page != connection {
+				a.navigate(connection)
+			}
+		})
+		if a.page == connection || b.Hovered() {
+			b.Background(p.tint).TextColor(p.accent)
 		}
+		b.Children(func() { ui.Icon(c, tune).FontSize(21); ui.Text(c, "设置").FontSize(12).FontWeight(600) })
 		if h >= 550 {
 			s, col := a.status(c)
 			ui.Row(c).Center().Gap(5).Tooltip(s).Children(func() { dot(c, col); label(c, "NAS").FontSize(12).FontWeight(600) })
@@ -249,7 +262,7 @@ func (a *App) title() string {
 		return "新建订阅"
 	}
 	if a.page == connection {
-		return "连接设置"
+		return "系统设置"
 	}
 	for _, item := range routes {
 		if item.to == a.page {

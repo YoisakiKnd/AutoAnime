@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -25,10 +26,34 @@ var (
 		regexp.MustCompile(`(?i)(?:[-–—]\s*|#)(\d{1,4})(?:v\d+)?(?:\s|$|\[|【|\()`),
 		regexp.MustCompile(`(?i)\s(\d{2,3})(?:v\d+)?(?:$|\s*(?:\[|【))`),
 	}
-	quality     = regexp.MustCompile(`(?i)(?:^|[^0-9])(?:[0-9]{3,4}[x×])?(720|1080|2160)(?:[pi]|\b|_)|(?i)\b4k\b`)
-	simplified  = regexp.MustCompile(`(?i)简|簡|(?:^|[^a-z])(?:chs|sc|gb(?:2312)?|zh-hans)(?:$|[^a-z])`)
-	traditional = regexp.MustCompile(`(?i)繁|(?:^|[^a-z])(?:cht|tc|big5|zh-hant)(?:$|[^a-z])`)
+	quality       = regexp.MustCompile(`(?i)(?:^|[^0-9])(?:[0-9]{3,4}[x×])?(720|1080|2160)(?:[pi]|\b|_)|(?i)\b4k\b`)
+	simplified    = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:chs|sc|gb(?:2312)?|zh-hans)(?:$|[^a-z])`)
+	traditional   = regexp.MustCompile(`(?i)(?:^|[^a-z])(?:cht|tc|big5|zh-hant)(?:$|[^a-z])`)
+	subtitleTypes = []struct {
+		name    string
+		pattern *regexp.Regexp
+	}{
+		{"内嵌", regexp.MustCompile(`(?i)[内內]嵌|硬字幕|(?:^|[^a-z])hard[ ._-]?subs?(?:$|[^a-z])`)},
+		{"内封", regexp.MustCompile(`[内內](?:封|挂|掛)|封装字幕|封裝字幕`)},
+		{"外挂", regexp.MustCompile(`外[挂掛]|外置字幕|外部字幕`)},
+	}
+	negatedType = regexp.MustCompile(`(?:非|无|無|不含|不带|不帶|没有|沒有)[[:space:]]*(?:[简簡繁日中英双雙语語体體]+)?(?:[内內][嵌封挂掛]|外[挂掛]|硬字幕)`)
 )
+
+// Language, file extension and codec alone never identify hard subtitles.
+// Multiple or negated types are intentionally unknown, not a fallback match.
+func subtitleType(title string) string {
+	var found string
+	for _, kind := range subtitleTypes {
+		if kind.pattern.MatchString(title) {
+			if found != "" || negatedType.MatchString(title) {
+				return ""
+			}
+			found = kind.name
+		}
+	}
+	return found
+}
 
 func ValidateRule(r model.Rule) error {
 	if r.Season < 0 || r.Season > 99 || r.Offset < -9999 || r.Offset > 9999 || r.From < 0 || r.From > 9999 || r.To < 0 || r.To > 9999 || r.To != 0 && r.To < r.From {
@@ -42,6 +67,9 @@ func ValidateRule(r model.Rule) error {
 	}
 	if r.Subtitle != "" && r.Subtitle != "简" && r.Subtitle != "繁" && r.Subtitle != "简繁" {
 		return errors.New("请选择有效的字幕偏好")
+	}
+	if r.SubtitleType != "" && r.SubtitleType != "内嵌" && r.SubtitleType != "内封" && r.SubtitleType != "外挂" {
+		return errors.New("请选择有效的字幕类型")
 	}
 	if r.Series != "" && (len(r.Series) > 180 || strings.Trim(r.Series, " .") != r.Series || strings.ContainsAny(r.Series, `/\:*?"<>|`) || strings.IndexFunc(r.Series, unicode.IsControl) >= 0) {
 		return errors.New("媒体库番名最多 180 字节，不能包含路径、特殊文件名字符或首尾空格和点")
@@ -89,31 +117,36 @@ func singleEpisode(title string, rule model.Rule) int {
 	return n
 }
 
-// Select decorates matching items with the exact same information used by
-// scheduling. The short opaque key never lets a client supply a torrent URL.
+// Select also annotates excluded releases for the read-only preview.
 func Select(item *model.Item, r model.Rule) bool {
+	item.Quality, item.Subtitle, item.Episode = "", "", 0
+	item.SubtitleType = subtitleType(item.Title)
 	if m := quality.FindStringSubmatch(item.Title); m != nil {
 		item.Quality = m[1] + "p"
 		if m[1] == "" {
 			item.Quality = "2160p"
 		}
 	}
-	if simplified.MatchString(item.Title) {
+	chs, cht := simplified.MatchString(item.Title), traditional.MatchString(item.Title)
+	sc, tc := strings.ContainsAny(item.Title, "简簡"), strings.Contains(item.Title, "繁")
+	// A contradictory label like [CHT][简体内嵌] is not a bilingual release.
+	item.LanguageConflict = chs != cht && sc != tc && chs != sc
+	if (chs || sc) && !item.LanguageConflict {
 		item.Subtitle = "简"
 	}
-	if traditional.MatchString(item.Title) {
+	if (cht || tc) && !item.LanguageConflict {
 		item.Subtitle += "繁"
-	}
-	if r.Quality != "" && r.Quality != item.Quality || !strings.Contains(item.Subtitle, r.Subtitle) {
-		return false
 	}
 	if r.Season > 0 {
 		item.Episode = singleEpisode(item.Title, r)
-		if item.Episode == 0 {
-			return false
-		}
 	}
-	digest := sha256.Sum256([]byte(item.GUID + "\x00" + item.Title))
+	// A changed torrent target must invalidate a previous approval, while
+	// rotating passkeys on the same enclosure do not.
+	target := item.URL
+	if u, err := url.Parse(item.URL); err == nil {
+		target = downloadID(*u)
+	}
+	digest := sha256.Sum256([]byte(item.GUID + "\x00" + item.Title + "\x00" + target))
 	item.Key = fmt.Sprintf("%x", digest[:16])
-	return true
+	return r.Rejection(*item) == ""
 }

@@ -127,6 +127,23 @@ func (e *Engine) Add(data []byte, paused bool) error {
 	return nil
 }
 
+// SetLimit promotes waiting tasks immediately when there is room. Lowering
+// the cap does not interrupt active transfers or change their pause state.
+func (e *Engine) SetLimit(limit int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !e.closed && limit > 0 {
+		e.limit = limit
+		e.fill()
+	}
+}
+
+func (e *Engine) Limit() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.limit
+}
+
 func (e *Engine) enqueue(j *job) error {
 	j.progress.Status = "queued"
 	j.progress.Error = ""

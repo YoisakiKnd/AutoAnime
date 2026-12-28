@@ -19,8 +19,12 @@ type fake struct {
 	err          error
 }
 
-func (f *fake) State(context.Context) (model.State, error) { return model.State{}, f.err }
-func (f *fake) Preview(_ context.Context, s model.Subscription) ([]model.Item, error) {
+func (f *fake) State(context.Context) (model.State, error)             { return model.State{}, f.err }
+func (f *fake) SaveSettings(_ context.Context, v model.Settings) error { return f.err }
+func (f *fake) Files(_ context.Context, req model.FileRequest) ([]model.TorrentFile, error) {
+	return []model.TorrentFile{{Name: "episode.mkv", Size: 100}}, f.err
+}
+func (f *fake) Releases(_ context.Context, s model.Subscription, all bool) ([]model.Item, error) {
 	return []model.Item{{GUID: "1", Title: s.Name, URL: s.URL}}, f.err
 }
 func (f *fake) Save(_ context.Context, id int64, req model.SaveRequest) (model.Subscription, error) {
@@ -106,9 +110,13 @@ func TestRoutes(t *testing.T) {
 	f := &fake{}
 	h := New(f, "")
 	w := check(t, h, request("GET", "/api/state", ""), 200)
-	if strings.TrimSpace(w.Body.String()) != `{"subscriptions":[],"tasks":[]}` {
+	var state model.State
+	if json.Unmarshal(w.Body.Bytes(), &state) != nil || state.Subscriptions == nil || state.Tasks == nil || !strings.Contains(w.Body.String(), `"settings":`) {
 		t.Fatal(w.Body.String())
 	}
+	check(t, h, request("POST", "/api/settings", `{"max_active":2,"subtitle_type":"内嵌"}`), 204)
+	check(t, h, request("POST", "/api/settings", `{"downloads":"/tmp"}`), 400)
+	check(t, h, request("POST", "/api/preview/files", `{"url":"https://example.org","key":"key"}`), 200)
 	w = check(t, h, request("POST", "/api/preview", `{"name":"动画","url":"https://example.org"}`), 200)
 	if !strings.Contains(w.Body.String(), `"title":"动画"`) {
 		t.Fatal(w.Body.String())

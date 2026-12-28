@@ -56,7 +56,8 @@ func (a *App) loadMikanGroups(show model.MikanOption) {
 	})
 }
 
-// Picking a feed only fills in the editor. Preview and creation are explicit.
+// Open the selected group's own RSS, not the all-groups feed. No torrent
+// metadata is fetched until the user explicitly requests a file listing.
 func (a *App) chooseMikan(show model.MikanOption, group model.MikanOption) {
 	a.draft = model.Subscription{Name: show.Name, URL: show.URL}
 	if show.ID != 0 {
@@ -70,6 +71,9 @@ func (a *App) chooseMikan(show model.MikanOption, group model.MikanOption) {
 		a.draft.URL = group.URL
 	}
 	a.navigate(create)
+	if show.ID != 0 {
+		a.submit(true)
+	}
 }
 
 func (a *App) searchBar(c *ui.Context) {
@@ -107,7 +111,7 @@ func (a *App) mikanPage(c *ui.Context, mobile bool) {
 				a.poster(c, show.Cover, show.Name, 66, 92)
 				ui.Column(c).Grow(1).Gap(7).Children(func() {
 					ui.Text(c, show.Name).FontSize(17).FontWeight(690).MaxLines(3).Tooltip(show.Name)
-					label(c, "选择后可预览集数和版本，保存前不会下载。").LineHeight(1.5)
+					label(c, "查看各组发布、文件和字幕类型。只预览，不订阅、不下载正片。").LineHeight(1.5)
 				})
 			})
 		})
@@ -129,7 +133,7 @@ func (a *App) mikanPage(c *ui.Context, mobile bool) {
 					if subscribed[group.URL] {
 						badge(c, "已订阅", p.green, p.mint)
 					}
-					button(c, "选用", nil, false).TextColor(p.accent).PaddingX(11).Height(33).Disabled(locked).OnClick(func() { a.chooseMikan(show, group) })
+					button(c, "查看发布", nil, false).TextColor(p.accent).PaddingX(10).Height(33).Disabled(locked).OnClick(func() { a.chooseMikan(show, group) })
 				})
 			}
 		})

@@ -148,6 +148,32 @@ func TestLoopbackTransfer(t *testing.T) {
 	}
 }
 
+func TestChangeActiveLimit(t *testing.T) {
+	e := engineFor(t, t.TempDir())
+	a, ha := single(t, "a")
+	b, hb := single(t, "b")
+	c, hc := single(t, "c")
+	for _, data := range [][]byte{a, b, c} {
+		check(t, e.Add(data, false))
+	}
+	e.SetLimit(2)
+	if e.Limit() != 2 || e.Progress(hb).Status != "downloading" || e.Progress(hc).Status != "queued" {
+		t.Fatal("failed to promote second download")
+	}
+	e.SetLimit(1)
+	if e.Progress(ha).Status != "downloading" || e.Progress(hb).Status != "downloading" {
+		t.Fatal("interrupted active transfers")
+	}
+	check(t, e.Pause(ha))
+	if e.Progress(hc).Status != "queued" {
+		t.Fatal("ignored reduced cap")
+	}
+	check(t, e.Pause(hb))
+	if e.Progress(hc).Status != "downloading" {
+		t.Fatal("didn't release slot")
+	}
+}
+
 func TestQueue(t *testing.T) {
 	dir := t.TempDir()
 	e := engineFor(t, dir)

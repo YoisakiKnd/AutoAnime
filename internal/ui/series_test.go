@@ -24,7 +24,7 @@ func TestCalendarEditAndSelection(t *testing.T) {
 		case "/api/mikan/groups/3":
 			json.NewEncoder(w).Encode([]model.MikanOption{{ID: 2, Name: "青空", URL: show.URL + "?fansub=2"}})
 		case "/api/preview":
-			json.NewEncoder(w).Encode([]model.Item{{Title: "星海 01", Episode: 1, Key: "a"}, {Title: "星海 02", Episode: 2, Key: "b"}})
+			json.NewEncoder(w).Encode([]model.Item{{Title: "星海 01", Episode: 1, Quality: "1080p", Key: "a"}, {Title: "星海 02", Episode: 2, Quality: "1080p", Key: "hd"}, {Title: "星海 02", Episode: 2, Quality: "720p", Key: "b"}})
 		case "/api/subscriptions/4/edit":
 			var req model.SaveRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -61,7 +61,8 @@ func TestCalendarEditAndSelection(t *testing.T) {
 	click(t, tt, "周一")
 	click(t, tt, "选择版本")
 	wait()
-	click(t, tt, "选用")
+	click(t, tt, "查看发布")
+	wait()
 	if !a.options.smart || a.options.season != "2" || a.options.series != "星海" || a.backfill || a.options.library {
 		t.Fatal(a.options)
 	}
@@ -77,11 +78,9 @@ func TestCalendarEditAndSelection(t *testing.T) {
 	click(t, tt, "选这条")
 	click(t, tt, "720p")
 	tt.Frame()
-	if len(a.selected) > 0 || a.previewed {
+	if len(a.selected) > 0 || !a.previewed || len(a.preview) != 1 || a.preview[0].Key != "b" {
 		t.Fatal("stale selection survived a rule change")
 	}
-	click(t, tt, "预览匹配")
-	wait()
 	click(t, tt, "E02")
 	click(t, tt, "选这条")
 	click(t, tt, "保存并补 1 条")

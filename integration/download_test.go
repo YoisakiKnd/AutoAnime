@@ -129,6 +129,39 @@ func (a app) waitCompleted(src *source) {
 	}
 }
 
+func TestFilePreviewDoesNotEnqueue(t *testing.T) {
+	src := newSource(t)
+	src.published.Store(true)
+	downloads := t.TempDir()
+	withServer(t, t.TempDir(), downloads, func(a app) {
+		sub := model.Subscription{URL: src.url + "/rss/mirror", Rule: model.Rule{SubtitleType: "内嵌"}}
+		var items []model.Item
+		a.request("POST", "preview", password, sub, 200, &items)
+		if len(items) != 0 {
+			t.Fatal(items)
+		}
+		a.request("POST", "preview?all=1", password, sub, 200, &items)
+		if len(items) != 1 || src.mirrored.Load() != 0 {
+			t.Fatal("preview must only read RSS", items)
+		}
+		req := model.FileRequest{URL: sub.URL, Key: strings.Repeat("0", 32)}
+		a.request("POST", "preview/files", password, req, 400, nil)
+		req.Key = items[0].Key
+		a.request("POST", "preview/files", "", req, 401, nil)
+		var files []model.TorrentFile
+		a.request("POST", "preview/files", password, req, 200, &files)
+		if len(files) != 1 || files[0].Name != filename || files[0].Size != int64(len(src.payload)) || src.mirrored.Load() != 1 {
+			t.Fatal(files)
+		}
+		if st := a.state(); len(st.Tasks)+len(st.Subscriptions) != 0 {
+			t.Fatal(st)
+		}
+	})
+	if list, err := os.ReadDir(downloads); err != nil || len(list) != 0 {
+		t.Fatal(list, err)
+	}
+}
+
 func TestSubscriptionDownload(t *testing.T) {
 	src := newSource(t)
 	data, downloads := t.TempDir(), t.TempDir()

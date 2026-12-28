@@ -124,6 +124,22 @@ func (c *Client) MikanGroups(ctx context.Context, id int64) ([]model.MikanOption
 	return groups, err
 }
 
+func (c *Client) SaveSettings(ctx context.Context, v model.Settings) error {
+	return c.request(ctx, "POST", "settings", v, nil)
+}
+
+func (c *Client) Files(ctx context.Context, req model.FileRequest) ([]model.TorrentFile, error) {
+	var files []model.TorrentFile
+	err := c.request(ctx, "POST", "preview/files", req, &files)
+	return files, err
+}
+
+func (c *Client) Releases(ctx context.Context, sub model.Subscription) ([]model.Item, error) {
+	var items []model.Item
+	err := c.request(ctx, "POST", "preview?all=1", sub, &items)
+	return items, err
+}
+
 func (c *Client) Preview(ctx context.Context, sub model.Subscription) ([]model.Item, error) {
 	var items []model.Item
 	err := c.request(ctx, "POST", "preview", sub, &items)

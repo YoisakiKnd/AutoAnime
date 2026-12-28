@@ -127,6 +127,13 @@ func TestNarrowControlsAndDeleteGuard(t *testing.T) {
 		t.Fatal("cancel should keep the subscription")
 	}
 	click(t, tt, "新建订阅")
+	if a.backfill {
+		t.Fatal("unexpected backfill")
+	}
+	a.previewed = true
+	a.review.all = []model.Item{{Key: "abc"}}
+	a.refine()
+	tt.Frame()
 	click(t, tt, "补下已有匹配项")
 	if !a.backfill {
 		t.Fatal("backfill not enabled")

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"autoanime/internal/feed"
 	"autoanime/internal/model"
 	_ "modernc.org/sqlite"
 )
@@ -147,7 +148,14 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		if _, err = tx.ExecContext(ctx, seriesSchema); err != nil {
 			return err
 		}
+		fallthrough
 	case 2:
+		// Older servers must not silently ignore strict subtitle filters.
+		if _, err = tx.ExecContext(ctx, `CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+INSERT INTO settings VALUES (1,'{}'); PRAGMA user_version = 3;`); err != nil {
+			return err
+		}
+	case 3:
 	default:
 		return fmt.Errorf("不支持的数据库版本 %d", version)
 	}
@@ -178,6 +186,9 @@ func (s *Service) stage(ctx context.Context, sub *model.Subscription, items []mo
 			return err
 		}
 	} else if save != nil {
+		if err := prunePending(ctx, tx, *sub); err != nil {
+			return err
+		}
 		err = tx.QueryRowContext(ctx, `UPDATE subscriptions SET name=?,url=?,include=?,exclude=?,last_check=?,last_error='',rule=? WHERE id=? RETURNING enabled`, sub.Name, sub.URL, sub.Include, sub.Exclude, sub.LastCheck, string(rule), sub.ID).Scan(&sub.Enabled)
 		if err != nil {
 			return err
@@ -246,6 +257,43 @@ func (s *Service) stage(ctx context.Context, sub *model.Subscription, items []mo
 		return errSelection
 	}
 	return tx.Commit()
+}
+
+// A failed metadata fetch is retryable even after it leaves the RSS. An edit
+// must not let such an old intent bypass a narrower rule or a different group.
+// Keep its baseline; accepted BT tasks are deliberately not touched.
+func prunePending(ctx context.Context, tx *sql.Tx, sub model.Subscription) error {
+	filter, err := feed.CompileFilter(sub)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT e.guid,e.title,e.season,e.episode,s.url FROM entries e
+ JOIN subscriptions s ON s.id=e.subscription_id WHERE e.subscription_id=? AND e.url<>''`, sub.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var remove []string
+	for rows.Next() {
+		var it model.Item
+		var season, episode int
+		var source string
+		if err = rows.Scan(&it.GUID, &it.Title, &season, &episode, &source); err != nil {
+			return err
+		}
+		if source != sub.URL || !filter(it.Title) || !feed.Select(&it, sub.Rule) || season != sub.Rule.Season || episode != it.Episode {
+			remove = append(remove, it.GUID)
+		}
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, guid := range remove {
+		if _, err = tx.ExecContext(ctx, `UPDATE entries SET url='',title='' WHERE subscription_id=? AND guid=?`, sub.ID, guid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Scheduled polls also respect the initial baseline by episode, not only

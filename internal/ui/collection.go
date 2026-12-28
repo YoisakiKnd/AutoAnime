@@ -81,7 +81,7 @@ func summarize(r model.Rule, tasks []model.Task) tracking {
 func seriesProgress(c *ui.Context, r model.Rule, tasks []model.Task) {
 	p := colors(c)
 	s := summarize(r, tasks)
-	ui.Row(c).Gap(5).Children(func() {
+	ui.Row(c).Gap(5).Wrap().Children(func() {
 		if r.Season > 0 {
 			badge(c, fmt.Sprintf("S%02d", r.Season), p.accent, p.tint)
 		} else {
@@ -92,6 +92,9 @@ func seriesProgress(c *ui.Context, r model.Rule, tasks []model.Task) {
 		}
 		if r.Subtitle != "" {
 			badge(c, r.Subtitle, p.green, p.mint)
+		}
+		if r.SubtitleType != "" {
+			badge(c, r.SubtitleType, p.accent, p.tint)
 		}
 		if r.Series != "" {
 			badge(c, "自动入库", p.amber, p.cream)

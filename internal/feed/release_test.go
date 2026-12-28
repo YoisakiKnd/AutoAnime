@@ -37,6 +37,31 @@ func TestEpisodeRecognition(t *testing.T) {
 	}
 }
 
+func TestStrictSubtitleType(t *testing.T) {
+	for title, want := range map[string]string{
+		"[简日内嵌]": "内嵌", "[繁體內嵌]": "内嵌", "[CHS][HardSub]": "内嵌", "硬字幕": "内嵌",
+		"简繁内封": "内封", "雙語內掛": "内封", "外掛字幕": "外挂", "外挂 ASS": "外挂",
+		"CHS.mp4": "", "[MKV][ASS]": "", "非内嵌": "", "[内嵌][外挂]": "", "无简体内嵌": "", "[内嵌+内封]": "",
+	} {
+		it := model.Item{Title: "星海 [01] " + title}
+		for _, kind := range []string{"内嵌", "内封", "外挂", ""} {
+			got := Select(&it, model.Rule{Season: 1, SubtitleType: kind})
+			if got != (kind == "" || kind == want) || it.SubtitleType != want || it.Key == "" {
+				t.Errorf("%s, %s: %+v matched=%v", title, kind, it, got)
+			}
+		}
+	}
+	for _, title := range []string{"[CHT][简体内嵌]", "[CHS][繁體內嵌]"} {
+		it := model.Item{Title: title}
+		if Select(&it, model.Rule{Subtitle: "简"}) || !it.LanguageConflict || it.Subtitle != "" {
+			t.Fatal(it)
+		}
+	}
+	if ValidateRule(model.Rule{SubtitleType: "*"}) == nil {
+		t.Fatal("invalid subtitle type accepted")
+	}
+}
+
 func TestCalendarParsing(t *testing.T) {
 	const page = `<a href="/Home/Bangumi/100">导航</a><div class="sk-bangumi" data-dayofweek="0"><li><span data-src="/images/Bangumi/202610/abc.jpg?width=400&amp;format=webp"></span><a href="/Home/Bangumi/8" title="星海 第二季">星海…</a></li></div><div class="sk-bangumi" data-dayofweek="4"><li><span data-src="https://bad.invalid/image.jpg"></span><a href="/Home/Bangumi/16">明日</a></li></div>`
 	shows, err := parseCatalog(strings.NewReader(page), 0, true)

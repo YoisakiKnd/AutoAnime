@@ -14,12 +14,15 @@ import (
 )
 
 type Config struct {
-	DataDir    string
-	LibraryDir string
-	Interval   time.Duration
+	DataDir     string
+	DownloadDir string
+	LibraryDir  string
+	Interval    time.Duration
 }
 
 type downloader interface {
+	Limit() int
+	SetLimit(int)
 	Add([]byte, bool) error
 	Pause(string) error
 	Resume(string) error
@@ -46,6 +49,11 @@ type Service struct {
 	slots        chan struct{}
 	commands     sync.Mutex // serialize engine mutations with their durable state
 	organizeWake chan struct{}
+	settingsMu   sync.RWMutex
+	settings     model.Settings
+	defaults     model.Runtime
+	interval     time.Duration
+	reschedule   chan struct{}
 }
 
 func Open(ctx context.Context, cfg Config, e *engine.Engine, f *feed.Client) (*Service, error) {
@@ -69,8 +77,13 @@ func open(ctx context.Context, cfg Config, e downloader, f source, inspect func(
 		ctx: ctx, cancel: cancel,
 		active: make(map[int64]context.CancelFunc), slots: make(chan struct{}, 4),
 		organizeWake: make(chan struct{}, 1),
+		reschedule:   make(chan struct{}, 1),
+		interval:     cfg.Interval,
 	}
-	if err = s.restore(ctx); err == nil {
+	if err = s.initSettings(ctx, cfg); err == nil {
+		err = s.restore(ctx)
+	}
+	if err == nil {
 		err = s.schedule(true)
 	}
 	if err != nil {
@@ -81,7 +94,7 @@ func open(ctx context.Context, cfg Config, e downloader, f source, inspect func(
 		s.wg.Go(func() { s.libraryWorker(media, cfg.LibraryDir) })
 	}
 	s.wg.Go(func() {
-		ticker := time.NewTicker(cfg.Interval)
+		ticker := time.NewTicker(s.period())
 		defer ticker.Stop()
 		for {
 			select {
@@ -89,6 +102,8 @@ func open(ctx context.Context, cfg Config, e downloader, f source, inspect func(
 				return
 			case <-ticker.C:
 				s.schedule(false)
+			case <-s.reschedule:
+				ticker.Reset(s.period())
 			}
 		}
 	})
@@ -159,7 +174,9 @@ func (s *Service) State(ctx context.Context) (model.State, error) {
 			t.Status = "queued"
 		}
 	}
-	return model.State{Subscriptions: subs, Tasks: tasks}, nil
+	s.settingsMu.RLock()
+	defer s.settingsMu.RUnlock()
+	return model.State{Subscriptions: subs, Tasks: tasks, Settings: s.settings, Runtime: s.defaults}, nil
 }
 
 // On startup retry unfinished metadata work without fetching entire feeds.

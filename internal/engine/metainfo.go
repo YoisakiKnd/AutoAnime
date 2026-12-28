@@ -9,6 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"autoanime/internal/model"
+
 	"github.com/anacrolix/torrent"
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
@@ -33,6 +35,23 @@ func Inspect(data []byte) (string, error) {
 		return "", err
 	}
 	return spec.InfoHash.HexString(), nil
+}
+
+// Files validates metadata without starting a torrent or touching disk.
+func Files(data []byte) ([]model.TorrentFile, error) {
+	spec, _, err := inspect(data, networkPolicy{})
+	if err != nil {
+		return nil, err
+	}
+	var info metainfo.Info
+	if bencode.Unmarshal(spec.InfoBytes, &info) != nil {
+		return nil, errMetadata
+	}
+	var files []model.TorrentFile
+	for f := range info.UpvertedV1Files() {
+		files = append(files, model.TorrentFile{Name: strings.Join(f.PathComponents(&info), "/"), Size: f.Length})
+	}
+	return files, nil
 }
 
 func inspect(data []byte, policy networkPolicy) (*torrent.TorrentSpec, int64, error) {

@@ -14,6 +14,7 @@ func field(c *ui.Context, title, hint string, value *string, locked bool) ui.Ele
 // The form and the release list scroll independently. On narrow screens
 // these become two tabs sharing one always-visible opt-in and save bar.
 func (a *App) editor(c *ui.Context, l layout) {
+	a.checkSnapshot()
 	locked := a.busy != ""
 	split := l.width >= 850
 	p := colors(c)
@@ -41,7 +42,8 @@ func (a *App) editor(c *ui.Context, l layout) {
 				}
 				if split || a.showPreview {
 					card(c.Key("matches")).Grow(1.07).Clip().Children(func() {
-						ui.Scroll(c.Key([3]int{a.episodePage, a.episodeFilter, a.previewPage})).Grow(1).Children(func() { ui.Column(c).FillWidth().Padding(16).Gap(11).Children(func() { a.previewPanel(c, locked) }) })
+						key := [5]int{a.episodePage, a.episodeFilter, a.previewPage, a.review.tab, len(a.preview)}
+						ui.Scroll(c.Key(key)).Grow(1).Children(func() { ui.Column(c).FillWidth().Padding(16).Gap(10).Children(func() { a.previewPanel(c, locked) }) })
 					})
 				}
 			})
@@ -63,13 +65,18 @@ func (a *App) editor(c *ui.Context, l layout) {
 						})
 					} else {
 						ui.Row(c).Gap(9).Children(func() {
-							ui.Checkbox(c, &a.backfill, "补下已有匹配项").Disabled(locked)
+							was := a.backfill
+							ui.Checkbox(c, &a.backfill, "补下已有匹配项").Disabled(locked || len(a.review.batch) == 0)
+							if !was && a.backfill {
+								a.review.tab, a.previewPage, a.episodeFilter = 0, 0, 0
+								a.showPreview = true
+							}
 							if !a.backfill {
-								badge(c, "只追新", p.green, p.mint)
+								badge(c, "只追新 · 本次 0 条", p.green, p.mint)
 							}
 						})
 						if a.backfill {
-							label(c, "将补下当前源所有匹配项，可能占用大量空间。").TextColor(p.amber).LineHeight(1.4)
+							label(c, "只补预览中匹配且未收录的发布，保存时需确认。").TextColor(p.amber).LineHeight(1.4)
 						}
 					}
 				})
@@ -97,7 +104,6 @@ func (a *App) editor(c *ui.Context, l layout) {
 func (a *App) sourceForm(c *ui.Context, locked bool) {
 	p := colors(c)
 	sub := &a.draft
-	old, options := *sub, a.options
 	ui.Row(c).Gap(8).Children(func() {
 		heading(c, "订阅来源", feed)
 		ui.Spacer(c)
@@ -123,10 +129,7 @@ func (a *App) sourceForm(c *ui.Context, locked bool) {
 	ui.Row(c).Gap(8).Children(func() { heading(c, "版本与追踪", tune) })
 	a.ruleEditor(c, locked)
 
-	if old != *sub || options != a.options || a.previewed && (a.previewDraft != *sub || a.previewOptions != a.options) {
-		a.clearPreview()
-		a.notice = ""
-	}
+	a.checkSnapshot()
 }
 
 func (a *App) previewPanel(c *ui.Context, locked bool) {
@@ -135,7 +138,7 @@ func (a *App) previewPanel(c *ui.Context, locked bool) {
 		heading(c, "匹配预览", filmIcon)
 		ui.Spacer(c)
 		if a.previewed {
-			badge(c, fmt.Sprintf("%d 条", len(a.preview)), p.accent, p.tint)
+			badge(c, a.versionSummary(), p.accent, p.tint)
 		}
 	})
 	if !a.previewed {
@@ -154,31 +157,46 @@ func (a *App) previewPanel(c *ui.Context, locked bool) {
 		})
 		return
 	}
-	if len(a.preview) == 0 {
-		label(c, "没有匹配条目，试试放宽筛选条件。")
-		if a.options.smart {
-			label(c, "合集、剧场版或集号不明确的发布，请关闭单番追踪后再预览。").LineHeight(1.5)
+	if a.draft.Name != "" {
+		ui.Text(c, a.draft.Name).FontWeight(650).FontSize(14).MaxLines(3)
+	}
+	if viewport(c).width < 850 {
+		preference(c, "字幕类型", []string{"", "内嵌", "内封", "外挂"}, &a.draft.Rule.SubtitleType, locked)
+		a.checkSnapshot()
+	}
+	segments(c, []string{fmt.Sprintf("匹配 %d", len(a.preview)), fmt.Sprintf("全部 %d", len(a.review.all)), fmt.Sprintf("已过滤 %d", len(a.review.skipped))}, a.review.tab, true, func(tab int) {
+		a.review.tab, a.previewPage, a.episodeFilter = tab, 0, 0
+	})
+	var visible = a.preview
+	switch a.review.tab {
+	case 1:
+		visible = a.review.all
+	case 2:
+		visible = a.review.skipped
+	default:
+		if len(a.preview) > 0 {
+			visible = a.episodePicker(c, locked)
 		}
+	}
+	if len(visible) == 0 {
+		hint := "没有匹配的发布。点「全部」查看原始标题和过滤原因，不会自动放宽规则。"
+		if len(a.review.all) == 0 {
+			hint = "这个源暂时没有可用的 BT 发布。"
+		} else if a.review.tab == 2 {
+			hint = "当前规则没有过滤任何发布。"
+		}
+		label(c, hint).LineHeight(1.6)
 		return
 	}
-	visible := a.episodePicker(c, locked)
-	if len(a.selected) > 0 {
-		label(c, "只补选中的发布，其他条目仍然只追新。").TextColor(p.accent)
+	if a.backfill {
+		label(c, "只补标有「将补下」的版本。取消勾选可改为单独选集。").LineHeight(1.5).TextColor(p.accent)
+	} else if len(a.selected) > 0 {
+		label(c, "只补选中的发布，修改筛选会清空选择。").TextColor(p.accent)
 	} else {
-		label(c, "点「选这条」补番，同集重新选择会替换旧选择。").LineHeight(1.5)
+		label(c, "「按此版本」套用画质、语言和字幕类型；「选这条」用于补番。查看文件仅读取种子清单。").LineHeight(1.5)
 	}
-	for _, item := range chunk(visible, &a.previewPage) {
-		a.releaseRow(c.Key(item.Key), item, locked)
+	for _, it := range chunk(visible, &a.previewPage) {
+		a.releaseRow(c.Key(it.Key), it, locked)
 	}
 	pager(c, &a.previewPage, len(visible))
-}
-
-func (a *App) settings(c *ui.Context) {
-	locked := a.busy != ""
-	card(c.Key("settings")).MaxWidth(570).Padding(20).Gap(10).Children(func() {
-		field(c, "NAS 服务地址", "http://192.168.1.10:7890", &a.serverInput, locked)
-		field(c, "admin 密码", "仅本机免密服务可留空", &a.password, locked).Password().OnSubmit(a.connect)
-		label(c, "密码仅在本次运行中使用。HTTP 不加密，请在可信网络内连接，或使用 HTTPS。").LineHeight(1.6)
-		button(c, "测试并连接", serverIcon, true).Disabled(locked).MarginTop(10).OnClick(a.connect)
-	})
 }

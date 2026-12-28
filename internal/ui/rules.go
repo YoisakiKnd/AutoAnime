@@ -109,8 +109,7 @@ func preference(c *ui.Context, title string, choices []string, value *string, lo
 
 func (a *App) ruleEditor(c *ui.Context, locked bool) {
 	r, f := &a.draft.Rule, &a.options
-	preference(c, "分辨率", []string{"", "720p", "1080p", "2160p"}, &r.Quality, locked)
-	preference(c, "字幕版本", []string{"", "简", "繁", "简繁"}, &r.Subtitle, locked)
+	versionChoices(c, &r.Quality, &r.Subtitle, &r.SubtitleType, locked)
 	ui.Divider(c).MarginY(5)
 	ui.Checkbox(c, &f.smart, "单番追踪 · 同集只下一个版本").Disabled(locked)
 	if !f.smart {
@@ -140,9 +139,9 @@ func (a *App) ruleEditor(c *ui.Context, locked bool) {
 
 func (a *App) clearPreview() {
 	a.preview = nil
+	a.review = releaseReview{}
 	a.episodeFilter, a.episodePage, a.previewPage = 0, 0, 0
-	a.previewed = false
-	a.showPreview = false
+	a.previewed, a.showPreview, a.backfill, a.confirmBatch = false, false, false, false
 	a.selected = make(map[string]bool)
 }
 
@@ -177,7 +176,7 @@ func (a *App) episodePicker(c *ui.Context, locked bool) []model.Item {
 			episodes = append(episodes, n)
 		}
 		taken[n] = taken[n] || item.Taken
-		chosen[n] = chosen[n] || a.selected[item.Key]
+		chosen[n] = chosen[n] || a.planned()[item.Key]
 		if n == a.episodeFilter || a.episodeFilter == 0 {
 			visible = append(visible, item)
 		}
@@ -213,30 +212,11 @@ func (a *App) episodePicker(c *ui.Context, locked bool) []model.Item {
 	return visible
 }
 
-func (a *App) releaseRow(c *ui.Context, it model.Item, locked bool) {
-	ui.Divider(c)
-	ui.Row(c).Gap(5).Children(func() {
-		if it.Episode > 0 {
-			badge(c, fmt.Sprintf("E%02d", it.Episode), colors(c).accent, colors(c).tint)
-		}
-		if it.Quality != "" {
-			badge(c, it.Quality, colors(c).muted, colors(c).canvas)
-		}
-		if it.Subtitle != "" {
-			badge(c, it.Subtitle, colors(c).green, colors(c).mint)
-		}
-		ui.Spacer(c)
-		if it.Taken {
-			badge(c, "已收录", colors(c).muted, colors(c).canvas)
-		} else if it.Key != "" {
-			title := "选这条"
-			if a.selected[it.Key] {
-				title = "已选择"
-			}
-			button(c, title, nil, a.selected[it.Key]).Height(29).PaddingX(8).Disabled(locked).OnClick(func() { a.pick(it) })
-		}
-	})
-	ui.Text(c, it.Title).FontSize(13).LineHeight(1.5).MaxLines(3).Tooltip(it.Title)
+func versionChoices(c *ui.Context, quality, subtitle, kind *string, locked bool) {
+	preference(c, "字幕类型", []string{"", "内嵌", "内封", "外挂"}, kind, locked)
+	label(c, "内嵌是硬字幕，内封是可切换字幕。指定类型后跳过标题未标注或混合的版本。").LineHeight(1.45)
+	preference(c, "字幕语言", []string{"", "简", "繁", "简繁"}, subtitle, locked)
+	preference(c, "分辨率", []string{"", "720p", "1080p", "2160p"}, quality, locked)
 }
 
 func (a *App) saveButton(c *ui.Context, locked bool) {
@@ -244,8 +224,15 @@ func (a *App) saveButton(c *ui.Context, locked bool) {
 	if a.draft.ID != 0 {
 		title = "保存修改"
 	}
-	if len(a.selected) > 0 {
-		title = fmt.Sprintf("保存并补 %d 条", len(a.selected))
+	n := len(a.planned())
+	if n > 0 {
+		title = fmt.Sprintf("保存并补 %d 条", n)
 	}
-	button(c, title, nil, true).Grow(1).PaddingX(7).Height(40).Disabled(locked).OnClick(func() { a.submit(false) })
+	button(c, title, nil, true).Grow(1).PaddingX(7).Height(40).Disabled(locked || !a.previewed || a.backfill && n == 0).OnClick(func() {
+		if a.backfill || n > 1 {
+			a.confirmBatch = true
+			return
+		}
+		a.submit(false)
+	})
 }

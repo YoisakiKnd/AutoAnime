@@ -57,6 +57,15 @@ func TestMikan(t *testing.T) {
 	}
 }
 
+func TestReleaseMetadata(t *testing.T) {
+	data := `<rss><channel><item><title>星海</title><torrent xmlns="https://mikanani.me/0.1/"><pubDate>2026-04-23T21:04:00</pubDate><contentLength>1000</contentLength></torrent><enclosure url="a.torrent" type="image/jpeg" length="20"/><enclosure url="b.torrent" type="application/x-bittorrent" length="1024"/></item><item><title>星海2</title><pubDate>Thu, 23 Apr 2026 21:00:00 +0800</pubDate><enclosure url="c.torrent" length="?"/></item></channel></rss>`
+	base, _ := url.Parse("https://example.org/feed")
+	items, err := New(false).parse([]byte(data), base)
+	if err != nil || len(items) != 2 || items[0].Size != 1024 || items[0].Published != "2026-04-23 21:04" || items[1].Size != 0 || items[1].Published != "2026-04-23 21:00" {
+		t.Fatal(items, err)
+	}
+}
+
 func TestACGRip(t *testing.T) {
 	rss := fixture(t, "acgrip")
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(rss) }))
@@ -65,7 +74,7 @@ func TestACGRip(t *testing.T) {
 	if err != nil || len(items) != 3 {
 		t.Fatalf("Fetch: %+v, %v", items, err)
 	}
-	want := model.Item{GUID: "acg-12", Title: "[Group] 海边小镇 & 灯塔 - 02", URL: s.URL + "/t/12.torrent"}
+	want := model.Item{GUID: "acg-12", Title: "[Group] 海边小镇 & 灯塔 - 02", URL: s.URL + "/t/12.torrent", Size: 1024}
 	if items[0] != want || items[1].URL != "http://cdn.example/dl?id=13" || items[2].URL != s.URL+"/t/14.TORRENT?download=1" {
 		t.Fatalf("unexpected items: %+v", items)
 	}
