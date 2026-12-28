@@ -6,7 +6,27 @@ AutoAnime 是单文件 RSS 追番服务，内置 BT 引擎、SQLite、HTTP API �
 
 ## 下载与选包
 
-前往 [GitHub Releases](https://github.com/YoisakiKnd/AutoAnime/releases) 下载。**飞牛 NAS 推荐 `AutoAnime-fnOS.zip`**，含两种 Linux 服务端、校验清单和部署配置，解压后按下节操作。其他平台按运行程序的设备选文件：
+### 飞牛 fnOS：应用中心手动安装
+
+在 [最新 Release](https://github.com/YoisakiKnd/AutoAnime/releases/latest) 按 **NAS 的处理器** 下载一个 `.fpk`。不需要解压，不要选 GitHub 自动生成的 Source code 压缩包。
+
+| NAS 架构 | 直接下载 |
+| --- | --- |
+| Intel / AMD（x86_64） | [AutoAnime-fnOS-amd64.fpk](https://github.com/YoisakiKnd/AutoAnime/releases/latest/download/AutoAnime-fnOS-amd64.fpk) |
+| ARM64（aarch64） | [AutoAnime-fnOS-arm64.fpk](https://github.com/YoisakiKnd/AutoAnime/releases/latest/download/AutoAnime-fnOS-arm64.fpk) |
+
+1. 这是**第三方未签名包**，不是飞牛商店上架版。请核对来源及同版本的 [SHA256SUMS](https://github.com/YoisakiKnd/AutoAnime/releases/latest/download/SHA256SUMS)。系统可能提示应用未经验证。
+2. 用管理员账号打开 **应用中心 → 手动安装**，选择 `.fpk` 和存储空间。设置独立的管理密码（16–128 位可见半角字符，不含空格），不要复用 NAS 密码。
+3. 启动应用，点击飞牛桌面的 AutoAnime 图标或打开 `http://NAS内网地址:7890/`，用 **`admin`** 和刚设置的密码登录。可在应用设置中修改密码，修改后重启应用。
+4. 应用使用专用账户运行，下载在共享目录 `AutoAnime/downloads`。单番开启整理后，副本写入 `AutoAnime/媒体库`，只需给飞牛影视这个目录的读取权限。不要给其他用户下载目录的写权限。
+
+FPK 监听所有 IPv4 接口的 TCP 7890，使用 HTTP Basic 认证，**只允许可信内网访问**，不要将这个端口映射到公网。若端口已被占用，请先停止冲突的实例。启动失败可查看 `/var/apps/autoanime/var/autoanime.log`。
+
+**升级**：先在应用中心停止应用，备份 `/var/apps/autoanime/var/data`、共享目录和应用设置，再手动安装同架构的新版 `.fpk`，不要先卸载。程序与数据分开存放。旧 ZIP / 命令行 / Docker 不是应用中心安装，**不会自动导入**其数据；不要让两个实例同时操作同一目录。
+
+### 其他平台与手动部署
+
+在 [GitHub Releases](https://github.com/YoisakiKnd/AutoAnime/releases) 按运行程序的设备选文件：
 
 | 系统与架构 | 服务端（下载 + 浏览器管理） | 桌面客户端（连接已运行的服务） |
 | --- | --- | --- |
@@ -22,7 +42,7 @@ AutoAnime 是单文件 RSS 追番服务，内置 BT 引擎、SQLite、HTTP API �
 - **桌面要求**：MyGo 原生界面支持 Windows 10/11、macOS 12+、带 GTK 3 的 Linux 桌面。Linux 无图形环境只运行服务端即可。macOS 提供命令行可执行文件而非已公证的 `.app`，Windows 也未做发布者签名。
 - **校验**：从同一 Release 下载 `SHA256SUMS`，用 `sha256sum 文件名`、macOS 的 `shasum -a 256 文件名` 或 PowerShell 的 `Get-FileHash 文件名 -Algorithm SHA256` 对照相应行。
 
-## 飞牛：直接运行单文件
+## 可选：通过 SSH 运行 Linux 单文件（非 FPK）
 
 ### 1. 选包和目录
 
@@ -33,7 +53,7 @@ AutoAnime 是单文件 RSS 追番服务，内置 BT 引擎、SQLite、HTTP API �
 | `x86_64` | `dist/autoanime-linux-amd64` |
 | `aarch64` / `arm64` | `dist/autoanime-linux-arm64` |
 
-用 `sha256sum 文件名` 与可信来源的 `dist/SHA256SUMS` 中对应行核对。将文件改名为 `autoanime`，放在 NAS **本地持久卷**的独立目录中。这是命令行程序，不是 fnOS 应用中心安装包。请使用普通用户；在飞牛中给此用户该目录的读写和执行权限，不要用 root 或 `chmod 777`。
+用 `sha256sum 文件名` 与同一 Release 的 `SHA256SUMS` 中对应行核对。表中的 `dist/` 是从源码构建时的输出目录，直接下载时只有文件名。将文件改名为 `autoanime`，放在 NAS **本地持久卷**的独立目录中。请使用普通用户；在飞牛中给此用户该目录的读写和执行权限，不要用 root 或 `chmod 777`。
 
 ### 2. 前台启动
 
@@ -163,15 +183,16 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml ps
 
 ## 从源码构建
 
-在 Linux、macOS 或 WSL 下使用 Go **1.27.3**、GNU Make、POSIX shell 和 `sha256sum` 或 `shasum`。打包飞牛版还需要 `zip`。首次构建需能获取 `go.mod` / `go.sum` 中的依赖。
+在 Linux、macOS 或 WSL 下使用 Go **1.27.3**、GNU Make、Bash 和 `sha256sum` 或 `shasum`。首次构建需能获取 `go.mod` / `go.sum` 中的依赖。打包脚本用 `curl` 下载飞牛官方 `fnpack` 1.2.3，校验固定的 SHA256 后在临时目录运行，不安装到系统。可用 `FNPACK=/绝对路径/fnpack` 指定本地工具（例如已导入开发者证书的签名版）。
 
 ```sh
 make test
-make -j2 release
+make -j2 release VERSION=0.1.0
 (cd dist && sha256sum -c SHA256SUMS)  # macOS 可用 shasum -a 256 -c SHA256SUMS
 ```
 
-- `make release` 生成全部 12 个程序、`dist/AutoAnime-fnOS.zip` 和 `dist/SHA256SUMS`。飞牛包自带的校验清单仅包含两个 Linux 服务端。`make fnos` 仅构建飞牛包及其两个程序。
+- `make release` 生成全部 12 个程序、两份 `dist/AutoAnime-fnOS-*.fpk` 和 `dist/SHA256SUMS`。`make fnos VERSION=0.1.0` 仅构建两份飞牛包及对应的 Linux 服务端。未指定版本时包内版本为 `0.0.0-dev`。
+- `VERSION=0.1.0 bash scripts/check-fnos.sh` 解包比对两种架构的服务端、入口、向导、权限和版本（需要 `jq`）。在 Linux 上还会启动本机架构的服务验证鉴权、网页和正常停止，需空闲的 7890 端口及 `openssl`、`curl`、`flock`。
 - `make servers` / `make clients` 分别构建所有服务端或所有桌面客户端。单独构建用 `make server-系统-架构` 或 `make client-系统-架构`，如 `make server-linux-arm64`、`make client-windows-amd64`。保留 `make linux-amd64`、`make linux-arm64` 和 `make macos`（两个 Mac 客户端）。
 - 服务端目标先用 `make web` 构建并压缩 MyGo WASM，连同 Go 工具链的 `wasm_exec.js` 嵌入程序。干净源码直接 `go build ./cmd/server` 不会生成网页界面。`make clean` 仅清理生成物，不删除运行数据。
 
@@ -186,4 +207,4 @@ git tag -a v0.1.0 -m "AutoAnime v0.1.0"
 git push origin v0.1.0
 ```
 
-推送 `v主版本.次版本.修订号` 标签后，只有测试和打包都通过才会创建 GitHub Release。带后缀的标签如 `v0.1.0-rc.1` 标记为预发布。仅发布任务有仓库写权限，不需要额外配置个人令牌。已有 Release 不会被覆盖。
+推送 `v主版本.次版本.修订号` 标签后，工作流从标签写入 FPK 版本号，并分别在 x86_64 和 ARM64 Linux 上解包、启动并检查服务。全部测试通过后才会创建 GitHub Release，附带两份 FPK、12 个跨平台程序和 `SHA256SUMS`。带后缀的标签如 `v0.1.0-rc.1` 标记为预发布。仅发布任务有仓库写权限，不需要额外配置个人令牌。已有 Release 不会被覆盖。

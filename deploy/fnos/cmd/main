@@ -1,0 +1,74 @@
+#!/bin/bash
+set -u
+umask 077
+
+fail() {
+    printf '%s\n' "$1" > "${TRIM_TEMP_LOGFILE:-/dev/stderr}"
+    exit 1
+}
+
+exe="${TRIM_APPDEST:?}/bin/autoanime"
+pidfile="${TRIM_PKGVAR:?}/autoanime.pid"
+port=${TRIM_SERVICE_PORT:-7890}
+
+# A PID may have been reused after a crash or reboot. Only signal our executable.
+running() {
+    [[ -f "$pidfile" ]] && read -r pid < "$pidfile" &&
+        [[ $pid =~ ^[1-9][0-9]*$ && /proc/$pid/exe -ef "$exe" ]]
+}
+
+stop() {
+    if running; then
+        kill -TERM "$pid" 2>/dev/null
+        for ((i = 0; i < 80; i++)); do
+            running || break
+            sleep 0.25
+        done
+        if running; then fail "停止超时，请检查 AutoAnime 日志后重试。"; fi
+    fi
+    rm -f "$pidfile"
+}
+
+# A protected HTTP endpoint must be serving before we report a successful start.
+ready() (
+    exec 3<>"/dev/tcp/127.0.0.1/$port" || exit 1
+    printf 'GET /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3
+    read -r -t 1 _ code _ <&3 && [[ $code == 401 ]]
+) 2>/dev/null
+
+start() {
+    if running; then return 0; fi
+    local LC_ALL=C share=${TRIM_DATA_SHARE_PATHS:-}
+    share=${share%%:*}
+    [[ ${wizard_password:-} =~ ^[!-~]{16,128}$ ]] || fail "请在应用设置中填写 16–128 位不含空格的英文、数字或半角符号密码。"
+    [[ $share == /* && $share != / && -d $share && -w $share ]] || fail "无法写入 AutoAnime 共享目录，请检查存储空间及应用权限。"
+    [[ -x $exe ]] || fail "找不到可执行程序，请检查安装包。"
+    export AUTOANIME_PASSWORD="$wizard_password"
+    unset wizard_password TRIM_API_TOKEN
+    "$exe" serve --bind "0.0.0.0:$port" --data "$TRIM_PKGVAR/data" \
+        --downloads "$share/downloads" --library "$share/媒体库" \
+        </dev/null >>"$TRIM_PKGVAR/autoanime.log" 2>&1 9>&- &
+    pid=$!
+    if ! printf '%s\n' "$pid" > "$pidfile"; then
+        kill -TERM "$pid"
+        fail "无法写入运行目录，请检查应用权限。"
+    fi
+    local deadline=$((SECONDS + 20))
+    while (( SECONDS < deadline )); do
+        sleep 0.25
+        running || break
+        if ready && running; then return 0; fi
+    done
+    stop
+    fail "AutoAnime 未就绪，请检查端口 $port 是否被占用、目录权限及 $TRIM_PKGVAR/autoanime.log。"
+}
+
+case "${1:-}" in
+    status) running || exit 3 ;;
+    start|stop)
+        exec 9>"$TRIM_PKGVAR/control.lock" || fail "无法写入应用运行目录。"
+        flock -w 25 9 || fail "正在启动或停止，请稍后重试。"
+        "$1"
+        ;;
+    *) exit 1 ;;
+esac

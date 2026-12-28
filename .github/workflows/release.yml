@@ -11,6 +11,7 @@ permissions:
 env:
   CGO_ENABLED: '0'
   GOWORK: 'off'
+  VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '0.0.0-dev' }}
 
 jobs:
   test:
@@ -40,29 +41,41 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Build six servers and six desktop clients
+      - name: Build six servers, six desktop clients and two native fnOS packages
         run: make -j2 release
-      - name: Verify downloads and the standalone fnOS bundle
+      - name: Verify downloads and run the packaged service on x86_64
         run: |
-          cd dist
-          sha256sum --check --strict SHA256SUMS
-          ./autoanime-linux-amd64 serve --help
-          unzip -q AutoAnime-fnOS.zip -d "$RUNNER_TEMP/fnos"
-          cd "$RUNNER_TEMP/fnos/dist"
-          sha256sum --check --strict SHA256SUMS
-          ./autoanime-linux-amd64 serve --help
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          bash scripts/check-fnos.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AutoAnime
           path: |
             dist/autoanime-*
-            dist/AutoAnime-fnOS.zip
+            dist/AutoAnime-fnOS-*.fpk
             dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
 
+  fnos-arm64:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: AutoAnime
+          path: dist
+      - name: Verify downloads and run the packaged service on ARM64
+        run: |
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          bash scripts/check-fnos.sh
+
   publish:
-    needs: [test, build]
+    needs: [test, build, fnos-arm64]
     if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -84,6 +97,24 @@ jobs:
           if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
           cd dist
           sha256sum --check --strict SHA256SUMS
+          repo="https://github.com/$GH_REPO"
+          assets="$repo/releases/download/$TAG"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## 飞牛 fnOS 原生安装包
+
+          按 **NAS 的处理器** 下载一个文件，无需解压、Docker 或外置下载器：
+
+          - [Intel / AMD（x86_64）· AutoAnime-fnOS-amd64.fpk]($assets/AutoAnime-fnOS-amd64.fpk)
+          - [ARM64（aarch64）· AutoAnime-fnOS-arm64.fpk]($assets/AutoAnime-fnOS-arm64.fpk)
+
+          在 **应用中心 → 手动安装** 选择 .fpk，设置独立密码。启动后点击 AutoAnime，使用 **admin** 登录。管理端口为 HTTP 7890，仅限可信内网。
+
+          这是未签名的第三方手动安装包，并非飞牛商店上架版。请核对 [SHA256SUMS]($assets/SHA256SUMS)。升级前先停服、备份。原命令行版的数据不会自动导入。
+
+          ## 其他系统
+
+          autoanime-系统-架构 是内置 BT 和网页的服务端，autoanime-client-系统-架构 是桌面客户端。Apple 芯片选 darwin-arm64，Intel/AMD 选 amd64。详见 [安装和使用说明]($repo/blob/$TAG/README.md)。
+          EOF
           gh release create "$TAG" --verify-tag --title "AutoAnime $TAG" "${flags[@]}" \
-            --notes '飞牛 NAS 选 AutoAnime-fnOS.zip。autoanime-系统-架构 为内置 BT 和 Web 管理端的服务程序，autoanime-client-系统-架构 为连接服务的桌面客户端。Apple 芯片选 darwin-arm64，Intel/AMD 选 amd64。详见 README。' \
-            --generate-notes autoanime-* AutoAnime-fnOS.zip SHA256SUMS
+            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
+            autoanime-* AutoAnime-fnOS-amd64.fpk AutoAnime-fnOS-arm64.fpk SHA256SUMS

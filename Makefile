@@ -12,14 +12,14 @@ SERVERS := $(addprefix server-,$(PLATFORMS))
 CLIENTS := $(addprefix client-,$(PLATFORMS))
 exe = $(if $(filter windows-%,$(1)),.exe)
 BINARIES := $(foreach p,$(PLATFORMS),autoanime-$(p)$(call exe,$(p)) autoanime-client-$(p)$(call exe,$(p)))
-NAS := autoanime-linux-amd64 autoanime-linux-arm64
+FPKS := AutoAnime-fnOS-amd64.fpk AutoAnime-fnOS-arm64.fpk
 CHECKSUM := $(shell if command -v sha256sum >/dev/null; then echo sha256sum; else echo shasum -a 256; fi)
 
 .PHONY: release servers clients fnos web $(SERVERS) $(CLIENTS) test clean
 .PHONY: linux-amd64 linux-arm64 macos macos-amd64 macos-arm64
 
 release: servers clients fnos
-	cd dist && $(CHECKSUM) $(BINARIES) AutoAnime-fnOS.zip > SHA256SUMS
+	cd dist && $(CHECKSUM) $(BINARIES) $(FPKS) > SHA256SUMS
 
 servers: $(SERVERS)
 clients: $(CLIENTS)
@@ -52,24 +52,12 @@ linux-amd64 linux-arm64: linux-%: server-linux-%
 macos: macos-amd64 macos-arm64
 macos-amd64 macos-arm64: macos-%: client-darwin-%
 
-# Stage an allowlist only. Never archive deploy/.env, local data or stale files.
 fnos: linux-amd64 linux-arm64
-	@set -eu; \
-	tmp=$$(mktemp -d dist/.fnos-XXXXXXXX); \
-	trap 'rm -rf "$$tmp"' EXIT; \
-	mkdir "$$tmp/dist" "$$tmp/deploy"; \
-	cp README.md Dockerfile .dockerignore "$$tmp/"; \
-	cp deploy/autoanime.service deploy/compose.yaml deploy/.env.example "$$tmp/deploy/"; \
-	cp $(addprefix dist/,$(NAS)) "$$tmp/dist/"; \
-	(cd "$$tmp/dist" && $(CHECKSUM) $(NAS) > SHA256SUMS); \
-	export TZ=UTC; \
-	find "$$tmp" -type f -exec touch -t 198001010000 {} +; \
-	(cd "$$tmp" && zip -qXDr AutoAnime-fnOS.zip README.md Dockerfile .dockerignore deploy dist); \
-	mv "$$tmp/AutoAnime-fnOS.zip" dist/
+	bash scripts/fnos.sh
 
 test:
 	$(GO) test -mod=readonly ./...
 
 clean:
 	rm -f $(WEB)/app.wasm.gz $(WEB)/wasm_exec.js
-	rm -f $(addprefix dist/,$(BINARIES) AutoAnime-fnOS.zip SHA256SUMS)
+	rm -f $(addprefix dist/,$(BINARIES) $(FPKS) SHA256SUMS)

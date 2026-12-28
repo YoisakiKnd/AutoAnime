@@ -1,0 +1,14 @@
+appname = autoanime
+version = @VERSION@
+display_name = AutoAnime
+desc = 浏览蜜柑新番日历，按字幕组、清晰度和集数订阅 RSS。内置 BT 下载和网页管理，支持按集补番与媒体库整理。
+platform = @PLATFORM@
+source = thirdparty
+maintainer = YoisakiKnd
+maintainer_url = https://github.com/YoisakiKnd/AutoAnime
+desktop_uidir = ui
+desktop_applaunchname = autoanime.Application
+ctl_stop = true
+service_port = 7890
+checkport = true
+disable_authorization_path = true
